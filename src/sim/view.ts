@@ -1,0 +1,252 @@
+import { distance, type StarSystem } from "./map";
+import {
+  advance, detachment, DT, HUMAN, lightTicks, settle, SWARM, travelTicks,
+  type Garrison, type Side,
+} from "./rules";
+import type { Fleet, History, Order, Sim, SimEvent } from "./sim";
+
+export interface ObservedFleet extends Fleet {
+  /** Where the light now reaching Command shows it. */
+  x: number;
+  y: number;
+  /** How old that light is, in years. */
+  age: number;
+}
+
+export interface Projection {
+  /** First tick of each system's series: the last one actually seen. */
+  start: number[];
+  series: History[];
+  /** Observed fleets, and launches that should result from orders sent. */
+  fleets: (Fleet & { observed: boolean })[];
+  totals: { start: number; human: number[]; swarm: number[] };
+  endTick: number;
+}
+
+/**
+ * Everything Command can know at this moment: the truth, cut off at the past
+ * light cone, plus its own orders. The only door between the simulation and
+ * whoever plays it.
+ */
+export class CommandView {
+  private cache: { key: string; value: Projection } | null = null;
+  private delay: number[];
+  private maxDelay: number;
+
+  constructor(private readonly sim: Sim) {
+    this.delay = sim.systems.map((s) => lightTicks(s.dist));
+    this.maxDelay = Math.max(...this.delay);
+  }
+
+  get tick(): number {
+    return this.sim.tick;
+  }
+  get time(): number {
+    return this.sim.time;
+  }
+  get systems(): readonly StarSystem[] {
+    return this.sim.systems;
+  }
+  get home(): number {
+    return this.sim.home;
+  }
+
+  /** Latest tick of system `i` whose light has arrived. Negative: none yet. */
+  knownTick(i: number): number {
+    return this.sim.tick - this.delay[i];
+  }
+
+  /**
+   * State of system `i` as last seen. Before the first light of the game
+   * arrives this is the opening survey, taken at tick 0.
+   */
+  known(i: number): Garrison {
+    return this.at(i, Math.max(0, this.knownTick(i)));
+  }
+
+  /** State at a past tick, or null when that light has not arrived. */
+  past(i: number, tick: number): Garrison | null {
+    if (tick < 0 || tick > Math.max(0, this.knownTick(i))) return null;
+    return this.at(i, tick);
+  }
+
+  private at(i: number, t: number): Garrison {
+    const h = this.sim.history[i];
+    return { owner: h.owner[t], human: h.human[t], swarm: h.swarm[t] };
+  }
+
+  /** Total strength at a tick old enough for the whole sector to be seen. */
+  pastTotals(tick: number): { human: number; swarm: number } | null {
+    if (tick < 0 || tick > Math.max(0, this.sim.tick - this.maxDelay)) return null;
+    return { human: this.sim.totals.human[tick], swarm: this.sim.totals.swarm[tick] };
+  }
+
+  /** Orders whose execution, or failure, has not been seen yet. */
+  pendingOrders(): Order[] {
+    return this.sim.orders.filter((o) => o.execTick > this.knownTick(o.from));
+  }
+
+  /** Events whose light has reached Command, oldest first by arrival. */
+  events(): (SimEvent & { seenTick: number })[] {
+    return this.sim.events
+      .map((e) => ({ ...e, seenTick: e.tick + this.delay[e.at] }))
+      .filter((e) => e.seenTick <= this.sim.tick)
+      .sort((a, b) => a.seenTick - b.seenTick);
+  }
+
+  fleets(): ObservedFleet[] {
+    const out: ObservedFleet[] = [];
+    for (const f of [...this.sim.fleets, ...this.sim.landed]) {
+      if (f.departTick > this.knownTick(f.from) || f.arriveTick <= this.knownTick(f.to)) continue;
+      const a = this.systems[f.from];
+      const b = this.systems[f.to];
+      const pos = (t: number) => {
+        const u = (t - f.departTick) / (f.arriveTick - f.departTick);
+        return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
+      };
+      // Light left the fleet at t and got here now: t + |pos(t)| = now.
+      // Slower than light, so the left side only grows and bisection works.
+      let lo = f.departTick;
+      let hi = Math.min(f.arriveTick, this.sim.tick);
+      for (let k = 0; k < 24; k++) {
+        const mid = (lo + hi) / 2;
+        const p = pos(mid);
+        if (mid * DT + Math.hypot(p.x, p.y) > this.time) hi = mid;
+        else lo = mid;
+      }
+      out.push({ ...f, ...pos(lo), age: this.time - lo * DT });
+    }
+    return out;
+  }
+
+  /** The swarm is gone, as far as light can tell, which is certainty. */
+  swarmExtinct(): boolean {
+    return (
+      this.systems.every((_, i) => this.known(i).owner !== SWARM && this.known(i).swarm <= 0) &&
+      !this.fleets().some((f) => f.side === SWARM)
+    );
+  }
+
+  /** Command has no light delay, so its own fall is known at once. */
+  commandLost(): boolean {
+    return this.known(this.home).owner !== HUMAN;
+  }
+
+  /**
+   * Best guess from known information only: each system runs on from its last
+   * seen state, fleets seen in flight arrive, orders already sent get carried
+   * out. The swarm is not assumed to do anything it has not been seen doing.
+   */
+  project(horizonYears: number): Projection {
+    const endTick = this.sim.tick + Math.round(horizonYears / DT);
+    const pending = this.pendingOrders();
+    const key = `${endTick}/${pending.map((o) => o.id).join()}`;
+    if (this.cache?.key === key) return this.cache.value;
+
+    const n = this.systems.length;
+    const start = this.systems.map((_, i) => Math.max(0, this.knownTick(i)));
+    const state = this.systems.map((_, i) => this.known(i));
+    const series: History[] = state.map((g) => ({
+      owner: [g.owner], human: [g.human], swarm: [g.swarm],
+    }));
+    const fleets: Projection["fleets"] = this.fleets()
+      .map(({ x: _x, y: _y, age: _age, ...f }) => ({ ...f, observed: true }));
+    const arrivals = new Map<number, Fleet[]>();
+    const expect = (f: Fleet) => {
+      const list = arrivals.get(f.arriveTick);
+      if (list) list.push(f);
+      else arrivals.set(f.arriveTick, [f]);
+    };
+    fleets.forEach(expect);
+
+    const first = Math.min(...start);
+    for (let t = first + 1; t <= endTick; t++) {
+      const landing = arrivals.get(t);
+      for (let i = 0; i < n; i++) {
+        if (t <= start[i]) continue;
+        const g = state[i];
+        advance(g, this.systems[i]);
+        if (landing)
+          for (const f of landing)
+            if (f.to === i) g[f.side === HUMAN ? "human" : "swarm"] += f.ships;
+        settle(g);
+      }
+      for (const o of pending) {
+        if (o.execTick !== t) continue;
+        const g = state[o.from];
+        const ships = g.owner === HUMAN ? detachment(g.human, o.fraction) : 0;
+        if (ships < 1) continue;
+        g.human -= ships;
+        const f = {
+          id: -o.id, side: HUMAN as Side, from: o.from, to: o.to, ships, departTick: t,
+          arriveTick: t + travelTicks(distance(this.systems[o.from], this.systems[o.to]), HUMAN),
+          observed: false,
+        };
+        fleets.push(f);
+        expect(f);
+      }
+      for (let i = 0; i < n; i++) {
+        if (t <= start[i]) continue;
+        series[i].owner.push(state[i].owner);
+        series[i].human.push(state[i].human);
+        series[i].swarm.push(state[i].swarm);
+      }
+    }
+
+    // Fleets seen to land within the window were in flight for part of it.
+    const flown: Fleet[] = this.sim.landed.filter((f) => f.arriveTick <= this.knownTick(f.to));
+    flown.push(...fleets);
+    const totals = { start: first, human: [] as number[], swarm: [] as number[] };
+    for (let t = first; t <= endTick; t++) {
+      let human = 0;
+      let swarm = 0;
+      for (let i = 0; i < n; i++) {
+        const known = t < start[i];
+        const h = known ? this.sim.history[i] : series[i];
+        const k = known ? t : t - start[i];
+        human += h.human[k];
+        swarm += h.swarm[k];
+      }
+      for (const f of flown)
+        if (f.departTick <= t && t < f.arriveTick) {
+          if (f.side === HUMAN) human += f.ships;
+          else swarm += f.ships;
+        }
+      totals.human.push(human);
+      totals.swarm.push(swarm);
+    }
+    const value = { start, series, fleets, totals, endTick };
+    this.cache = { key, value };
+    return value;
+  }
+
+  /** Projected state of a system at a tick at or after its last seen one. */
+  expected(p: Projection, i: number, tick: number): Garrison {
+    const s = p.series[i];
+    const k = Math.min(Math.max(0, tick - p.start[i]), s.owner.length - 1);
+    return { owner: s.owner[k], human: s.human[k], swarm: s.swarm[k] };
+  }
+
+  /** Whether an order sent now is expected to find a human garrison. */
+  commandable(p: Projection, i: number): boolean {
+    if (this.known(i).owner === HUMAN) return true;
+    return this.expected(p, i, this.sim.tick + this.delay[i]).owner === HUMAN;
+  }
+
+  issue(from: number, to: number, fraction: number): Order | null {
+    return this.sim.issue(from, to, fraction);
+  }
+
+  /** Timeline of an order sent now, in years from now. */
+  schedule(from: number, to: number) {
+    const exec = Math.max(1, this.delay[from]);
+    const arrive =
+      exec + travelTicks(distance(this.systems[from], this.systems[to]), HUMAN);
+    return {
+      exec: exec * DT,
+      arrive: arrive * DT,
+      confirm: (arrive + this.delay[to]) * DT,
+      arriveTick: this.sim.tick + arrive,
+    };
+  }
+}

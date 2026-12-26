@@ -1,0 +1,387 @@
+import { DT, HUMAN, NEUTRAL, SWARM, type Side } from "../sim/rules";
+import type { ObservedFleet, Projection, CommandView } from "../sim/view";
+import { COLORS, factionColor, fit, FONT } from "./theme";
+
+/** Vertical squash of the sector plane: the slight tilt of the display. */
+const TILT = 0.62;
+/** Direction from Command along which the rings are labelled. */
+const BEARING = -0.3;
+
+export interface Aim {
+  from: number;
+  x: number;
+  y: number;
+  target: number | null;
+}
+
+export interface Scene {
+  view: CommandView;
+  projection: Projection;
+  /** Time including the fraction of a tick not simulated yet, in years. */
+  time: number;
+  selected: number | null;
+  hovered: number | null;
+  aim: Aim | null;
+}
+
+export class MapRenderer {
+  zoom = 40;
+  camX = 0;
+  camY = 0;
+  private w = 0;
+  private h = 0;
+  private tick = -1;
+  private now = new Map<number, ObservedFleet>();
+  private before = new Map<number, ObservedFleet>();
+
+  constructor(private readonly canvas: HTMLCanvasElement) {}
+
+  reset(radius: number): void {
+    const w = this.canvas.clientWidth;
+    const h = this.canvas.clientHeight;
+    this.zoom = Math.max(18, Math.min(w / (2 * radius + 7), h / ((2 * radius + 3) * TILT)));
+    // Lean away from the report panel in the bottom right corner.
+    this.camX = w > 1000 ? 1.4 : 0;
+    this.camY = 0.4;
+    this.tick = -1;
+    this.now.clear();
+    this.before.clear();
+  }
+
+  toScreen(x: number, y: number): [number, number] {
+    return [
+      this.canvas.clientWidth / 2 + (x - this.camX) * this.zoom,
+      this.canvas.clientHeight / 2 + (y - this.camY) * this.zoom * TILT,
+    ];
+  }
+
+  pan(dx: number, dy: number): void {
+    const limit = (v: number) => Math.max(-12, Math.min(12, v));
+    this.camX = limit(this.camX - dx / this.zoom);
+    this.camY = limit(this.camY - dy / (this.zoom * TILT));
+  }
+
+  zoomAt(px: number, py: number, factor: number): void {
+    const next = Math.max(18, Math.min(150, this.zoom * factor));
+    const dx = px - this.canvas.clientWidth / 2;
+    const dy = (py - this.canvas.clientHeight / 2) / TILT;
+    this.camX += dx / this.zoom - dx / next;
+    this.camY += dy / this.zoom - dy / next;
+    this.zoom = next;
+  }
+
+  /** Nearest system to a point on screen, within reach of a finger. */
+  pick(view: CommandView, px: number, py: number): number | null {
+    let best: number | null = null;
+    let reach = Math.max(20, this.zoom * 0.6);
+    for (const s of view.systems) {
+      const [x, y] = this.toScreen(s.x, s.y);
+      const d = Math.hypot(px - x, (py - y) / 0.8);
+      if (d < reach) {
+        reach = d;
+        best = s.id;
+      }
+    }
+    return best;
+  }
+
+  draw(scene: Scene): void {
+    const { ctx, w, h } = fit(this.canvas);
+    this.w = w;
+    this.h = h;
+    this.track(scene.view);
+    this.rings(ctx);
+    this.links(ctx, scene);
+    this.signals(ctx, scene);
+    this.fleets(ctx, scene);
+    for (const s of scene.view.systems) this.system(ctx, scene, s.id);
+    if (scene.aim) this.aimLine(ctx, scene, scene.aim);
+  }
+
+  private track(view: CommandView): void {
+    if (view.tick === this.tick) return;
+    this.before = this.now;
+    this.now = new Map(view.fleets().map((f) => [f.id, f]));
+    this.tick = view.tick;
+  }
+
+  private rings(ctx: CanvasRenderingContext2D): void {
+    const [cx, cy] = this.toScreen(0, 0);
+    ctx.lineWidth = 1;
+    ctx.font = `10px ${FONT}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (let r = 1; r <= 12; r++) {
+      const major = r % 5 === 0;
+      ctx.strokeStyle = `rgba(255, 255, 255, ${major ? 0.38 : 0.17})`;
+      ctx.setLineDash(major ? [7, 5] : [3, 6]);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, r * this.zoom, r * this.zoom * TILT, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      // Labels climb a fixed bearing so they never crowd each other.
+      const x = cx + Math.cos(BEARING) * r * this.zoom;
+      const y = cy + Math.sin(BEARING) * r * this.zoom * TILT;
+      const text = `${r} LY`;
+      ctx.fillStyle = COLORS.bg;
+      ctx.fillRect(x - 17, y - 6, 34, 12);
+      ctx.fillStyle = `rgba(255, 255, 255, ${major ? 0.75 : 0.45})`;
+      ctx.fillText(text, x, y);
+    }
+    ctx.setLineDash([]);
+  }
+
+  private links(ctx: CanvasRenderingContext2D, { view, selected, aim }: Scene): void {
+    const id = aim?.from ?? selected;
+    if (id === null) return;
+    const a = view.systems[id];
+    ctx.strokeStyle = "rgba(223, 231, 242, 0.22)";
+    ctx.lineWidth = 1;
+    for (const n of a.near) this.segment(ctx, a, view.systems[n]);
+  }
+
+  /** Orders crawling out at light speed, and the news of them crawling back. */
+  private signals(ctx: CanvasRenderingContext2D, { view, time }: Scene): void {
+    const home = view.systems[view.home];
+    for (const o of view.pendingOrders()) {
+      const s = view.systems[o.from];
+      if (s.dist === 0) continue;
+      const out = (time - o.issueTick * DT) / s.dist;
+      const u = out <= 1 ? out : 2 - out;
+      if (u < 0 || out < 0) continue;
+      const [x, y] = this.toScreen(home.x + (s.x - home.x) * u, home.y + (s.y - home.y) * u);
+      ctx.strokeStyle = "rgba(223, 231, 242, 0.18)";
+      ctx.setLineDash([1, 4]);
+      this.segment(ctx, home, s);
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(x, y - 4);
+      ctx.lineTo(x + 4, y);
+      ctx.lineTo(x, y + 4);
+      ctx.lineTo(x - 4, y);
+      ctx.closePath();
+      if (out <= 1) {
+        ctx.fillStyle = COLORS.ink;
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = COLORS.dim;
+        ctx.stroke();
+      }
+    }
+  }
+
+  private fleets(ctx: CanvasRenderingContext2D, { view, projection, time }: Scene): void {
+    const alpha = Math.min(1, Math.max(0, time / DT - view.tick));
+    for (const f of projection.fleets) {
+      const a = view.systems[f.from];
+      const b = view.systems[f.to];
+      const [ax, ay] = this.toScreen(a.x, a.y);
+      const [bx, by] = this.toScreen(b.x, b.y);
+      const heading = Math.atan2(by - ay, bx - ax);
+      const color = f.side === HUMAN ? COLORS.human : COLORS.swarm;
+      const u = (time / DT - f.departTick) / (f.arriveTick - f.departTick);
+      const flying = u >= 0 && u < 1;
+      const [gx, gy] = [ax + (bx - ax) * u, ay + (by - ay) * u];
+
+      const seen = f.observed ? this.now.get(f.id) : undefined;
+      if (seen) {
+        const old = this.before.get(f.id) ?? seen;
+        const [x, y] = this.toScreen(
+          old.x + (seen.x - old.x) * alpha, old.y + (seen.y - old.y) * alpha);
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.4;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 4]);
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+        this.fleetIcon(ctx, f.side, x, y, heading, color, true);
+        this.label(ctx, String(f.ships), x, y - 13, COLORS.ink);
+        if (flying && Math.hypot(gx - x, gy - y) > 8) {
+          ctx.globalAlpha = 0.45;
+          this.fleetIcon(ctx, f.side, gx, gy, heading, color, false);
+          ctx.globalAlpha = 1;
+        }
+      } else if (flying) {
+        // Launched on our orders, as far as we can tell, but not seen yet.
+        ctx.globalAlpha = 0.45;
+        this.fleetIcon(ctx, f.side, gx, gy, heading, color, false);
+        ctx.globalAlpha = 0.65;
+        this.label(ctx, `~${f.ships}`, gx, gy - 13, COLORS.ink);
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+
+  /** Human fleets are arrowheads, swarm fleets are clusters. */
+  private fleetIcon(
+    ctx: CanvasRenderingContext2D, side: Side, x: number, y: number, heading: number,
+    color: string, solid: boolean,
+  ): void {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(heading);
+    ctx.fillStyle = ctx.strokeStyle = color;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    if (side === HUMAN) {
+      ctx.moveTo(8, 0);
+      ctx.lineTo(-6, 5);
+      ctx.lineTo(-3, 0);
+      ctx.lineTo(-6, -5);
+      ctx.closePath();
+    } else {
+      for (const [dx, dy] of [[5, 0], [-3, 4.5], [-3, -4.5]]) {
+        ctx.moveTo(dx + 2.8, dy);
+        ctx.arc(dx, dy, 2.8, 0, Math.PI * 2);
+      }
+    }
+    if (solid) ctx.fill();
+    else ctx.stroke();
+    ctx.restore();
+  }
+
+  private system(ctx: CanvasRenderingContext2D, scene: Scene, id: number): void {
+    const { view, projection } = scene;
+    const s = view.systems[id];
+    const [x, y] = this.toScreen(s.x, s.y);
+    if (x < -80 || y < -80 || x > this.w + 80 || y > this.h + 80) return;
+    const g = view.known(id);
+    const guess = view.expected(projection, id, view.tick);
+    const color = factionColor(g.owner);
+    const k = Math.max(0.55, Math.min(1.7, this.zoom / 44));
+    const core = (3.5 + s.size) * k;
+    const outer = core + (5 + s.size * 4.5) * k;
+
+    // Clear a hole so that rings and routes do not run through the icon.
+    ctx.fillStyle = COLORS.bg;
+    ctx.globalAlpha = 0.75;
+    ctx.beginPath();
+    ctx.ellipse(x, y, outer, outer * TILT, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    ctx.lineWidth = 1;
+    const age = Math.max(0, scene.time - s.dist);
+    for (let p = 0; p < s.size; p++) {
+      const r = core + (5 + (p + 0.5) * 4.5) * k;
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.4;
+      ctx.beginPath();
+      ctx.ellipse(x, y, r, r * TILT, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      const a = id * 2.4 + p * 2.1 + age / (1.5 + p * 1.6);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(x + Math.cos(a) * r, y + Math.sin(a) * r * TILT, (1.3 + (p % 2) * 0.6) * k, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, core, 0, Math.PI * 2);
+    ctx.fill();
+    if (g.owner === NEUTRAL) {
+      ctx.fillStyle = COLORS.bg;
+      ctx.beginPath();
+      ctx.arc(x, y, core - 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (g.owner === SWARM) {
+      // A dark pupil: faction must not rest on colour alone.
+      ctx.fillStyle = COLORS.bg;
+      ctx.beginPath();
+      ctx.arc(x, y, core * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (id === view.home) {
+      ctx.strokeStyle = COLORS.ink;
+      ctx.strokeRect(x - core - 3, y - core - 3, core * 2 + 6, core * 2 + 6);
+    }
+
+    const ring = outer + 4;
+    if (g.human > 0 && g.swarm > 0) {
+      // Battle: the ring splits by share of the ships present.
+      const share = (g.human / (g.human + g.swarm)) * Math.PI * 2;
+      ctx.lineWidth = 3;
+      for (const [c, a, b] of [
+        [COLORS.human, 0, share], [COLORS.swarm, share, Math.PI * 2],
+      ] as const) {
+        ctx.strokeStyle = c;
+        ctx.beginPath();
+        ctx.ellipse(x, y, ring, ring * TILT, 0, a - Math.PI / 2, b - Math.PI / 2);
+        ctx.stroke();
+      }
+    } else if (guess.owner !== g.owner) {
+      // Believed to have changed hands already, not confirmed.
+      ctx.strokeStyle = factionColor(guess.owner);
+      ctx.globalAlpha = 0.6;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath();
+      ctx.ellipse(x, y, ring, ring * TILT, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    }
+    if (id === scene.selected || id === scene.hovered) {
+      const b = outer + 8;
+      const c = b * TILT + 4;
+      ctx.strokeStyle = COLORS.ink;
+      ctx.globalAlpha = id === scene.selected ? 1 : 0.45;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        ctx.moveTo(x + sx * b, y + sy * (c - 7));
+        ctx.lineTo(x + sx * b, y + sy * c);
+        ctx.lineTo(x + sx * (b - 7), y + sy * c);
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    const below = y + outer * TILT + 11;
+    const count =
+      g.human > 0 && g.swarm > 0 ? `${Math.ceil(g.human)} v ${Math.ceil(g.swarm)}`
+      : g.owner === NEUTRAL ? "" : String(Math.round(g.owner === HUMAN ? g.human : g.swarm));
+    this.label(ctx, s.name, x, y - outer * TILT - 9, g.owner === NEUTRAL ? COLORS.dim : COLORS.ink);
+    if (count) this.label(ctx, count, x, below, COLORS.ink, 12);
+  }
+
+  private aimLine(ctx: CanvasRenderingContext2D, { view }: Scene, aim: Aim): void {
+    const a = view.systems[aim.from];
+    const [x0, y0] = this.toScreen(a.x, a.y);
+    const t = aim.target === null ? null : view.systems[aim.target];
+    const [x1, y1] = t ? this.toScreen(t.x, t.y) : [aim.x, aim.y];
+    ctx.strokeStyle = t ? COLORS.human : COLORS.dim;
+    ctx.lineWidth = t ? 2 : 1;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+  }
+
+  private segment(
+    ctx: CanvasRenderingContext2D, a: { x: number; y: number }, b: { x: number; y: number },
+  ): void {
+    ctx.beginPath();
+    ctx.moveTo(...this.toScreen(a.x, a.y));
+    ctx.lineTo(...this.toScreen(b.x, b.y));
+    ctx.stroke();
+  }
+
+  private label(
+    ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string, size = 11,
+  ): void {
+    ctx.font = `${size}px ${FONT}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineWidth = 3;
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = COLORS.bg;
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y);
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "parsec-empires",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun run scripts/serve.ts",
+    "build": "bun run scripts/build.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "balance": "bun run scripts/balance.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "typescript": "5"
+  }
+}

@@ -1,0 +1,31 @@
+import { HUMAN, SWARM, type Owner } from "../sim/rules";
+
+export const COLORS = {
+  bg: "#070b12",
+  human: "#3d9be0",
+  swarm: "#e8553a",
+  neutral: "#8d9bb0",
+  ink: "#dfe7f2",
+  dim: "#8d9bb0",
+};
+export const FONT = 'ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace';
+
+export const factionColor = (o: Owner): string =>
+  o === HUMAN ? COLORS.human : o === SWARM ? COLORS.swarm : COLORS.neutral;
+
+export const FIRST_YEAR = 2400;
+
+/** Matches the canvas buffer to its CSS size; returns a context in CSS pixels. */
+export function fit(canvas: HTMLCanvasElement) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const ctx = canvas.getContext("2d")!;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h };
+}
