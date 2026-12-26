@@ -92,6 +92,7 @@ export class MapRenderer {
     this.track(scene.view);
     this.rings(ctx);
     this.links(ctx, scene);
+    this.relays(ctx, scene);
     this.signals(ctx, scene);
     this.fleets(ctx, scene);
     for (const s of scene.view.systems) this.system(ctx, scene, s.id);
@@ -137,6 +138,32 @@ export class MapRenderer {
     ctx.strokeStyle = "rgba(223, 231, 242, 0.22)";
     ctx.lineWidth = 1;
     for (const n of a.near) this.segment(ctx, a, view.systems[n]);
+  }
+
+  /** Standing orders: chevrons along the route, faint until seen in force. */
+  private relays(ctx: CanvasRenderingContext2D, { view }: Scene): void {
+    for (const a of view.systems) {
+      const { policy, confirmed } = view.intendedPolicy(a.id);
+      if (!policy) continue;
+      const b = view.systems[policy.to];
+      const [ax, ay] = this.toScreen(a.x, a.y);
+      const [bx, by] = this.toScreen(b.x, b.y);
+      const length = Math.hypot(bx - ax, by - ay);
+      ctx.save();
+      ctx.translate(ax, ay);
+      ctx.rotate(Math.atan2(by - ay, bx - ax));
+      ctx.strokeStyle = COLORS.human;
+      ctx.globalAlpha = confirmed ? 0.7 : 0.3;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (let d = 14; d < length - 8; d += 12) {
+        ctx.moveTo(d - 3, -3);
+        ctx.lineTo(d, 0);
+        ctx.lineTo(d - 3, 3);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   /** Orders crawling out at light speed, and the news of them crawling back. */

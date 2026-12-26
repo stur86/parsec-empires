@@ -1,9 +1,9 @@
 import { distance, type StarSystem } from "./map";
 import {
-  advance, detachment, DT, HUMAN, lightTicks, settle, SWARM, travelTicks,
-  type Garrison, type Side,
+  advance, detachment, DT, HUMAN, lightTicks, RULES, settle, surplus, SWARM, travelTicks,
+  type Garrison, type Policy, type Side,
 } from "./rules";
-import type { Fleet, History, Order, Sim, SimEvent } from "./sim";
+import type { Fleet, History, Order, Sim, SimEvent, Task } from "./sim";
 
 export interface ObservedFleet extends Fleet {
   /** Where the light now reaching Command shows it. */
@@ -62,6 +62,19 @@ export class CommandView {
    */
   known(i: number): Garrison {
     return this.at(i, Math.max(0, this.knownTick(i)));
+  }
+
+  /** Standing order of system `i` as last seen. */
+  knownPolicy(i: number): Policy | null {
+    return this.sim.history[i].policy[Math.max(0, this.knownTick(i))];
+  }
+
+  /** The standing order last sent to `i`, else the one seen in force there. */
+  intendedPolicy(i: number): { policy: Policy | null; confirmed: boolean } {
+    for (const o of this.pendingOrders().reverse())
+      if (o.from === i && o.task.kind === "standing")
+        return { policy: o.task.policy, confirmed: false };
+    return { policy: this.knownPolicy(i), confirmed: true };
   }
 
   /** State at a past tick, or null when that light has not arrived. */
@@ -146,8 +159,9 @@ export class CommandView {
     const n = this.systems.length;
     const start = this.systems.map((_, i) => Math.max(0, this.knownTick(i)));
     const state = this.systems.map((_, i) => this.known(i));
-    const series: History[] = state.map((g) => ({
-      owner: [g.owner], human: [g.human], swarm: [g.swarm],
+    const policies = this.systems.map((_, i) => this.knownPolicy(i));
+    const series: History[] = state.map((g, i) => ({
+      owner: [g.owner], human: [g.human], swarm: [g.swarm], policy: [policies[i]],
     }));
     const fleets: Projection["fleets"] = this.fleets()
       .map(({ x: _x, y: _y, age: _age, ...f }) => ({ ...f, observed: true }));
@@ -158,6 +172,17 @@ export class CommandView {
       else arrivals.set(f.arriveTick, [f]);
     };
     fleets.forEach(expect);
+    let guessId = 0;
+    const depart = (from: number, to: number, ships: number, t: number) => {
+      state[from].human -= ships;
+      const f = {
+        id: --guessId, side: HUMAN as Side, from, to, ships, departTick: t,
+        arriveTick: t + travelTicks(distance(this.systems[from], this.systems[to]), RULES.humanSpeed),
+        observed: false,
+      };
+      fleets.push(f);
+      expect(f);
+    };
 
     const first = Math.min(...start);
     for (let t = first + 1; t <= endTick; t++) {
@@ -165,31 +190,35 @@ export class CommandView {
       for (let i = 0; i < n; i++) {
         if (t <= start[i]) continue;
         const g = state[i];
-        advance(g, this.systems[i]);
+        advance(g, this.systems[i], this.sim.powers);
         if (landing)
           for (const f of landing)
             if (f.to === i) g[f.side === HUMAN ? "human" : "swarm"] += f.ships;
         settle(g);
+        if (g.owner !== HUMAN) policies[i] = null;
       }
       for (const o of pending) {
         if (o.execTick !== t) continue;
         const g = state[o.from];
-        const ships = g.owner === HUMAN ? detachment(g.human, o.fraction) : 0;
-        if (ships < 1) continue;
-        g.human -= ships;
-        const f = {
-          id: -o.id, side: HUMAN as Side, from: o.from, to: o.to, ships, departTick: t,
-          arriveTick: t + travelTicks(distance(this.systems[o.from], this.systems[o.to]), HUMAN),
-          observed: false,
-        };
-        fleets.push(f);
-        expect(f);
+        if (g.owner !== HUMAN) continue;
+        if (o.task.kind === "standing") {
+          policies[o.from] = o.task.policy;
+          continue;
+        }
+        const ships = detachment(g.human, o.task.fraction);
+        if (ships >= 1) depart(o.from, o.task.to, ships, t);
+      }
+      for (let i = 0; i < n; i++) {
+        if (t <= start[i]) continue;
+        const ships = surplus(state[i], this.systems[i], policies[i]);
+        if (ships) depart(i, policies[i]!.to, ships, t);
       }
       for (let i = 0; i < n; i++) {
         if (t <= start[i]) continue;
         series[i].owner.push(state[i].owner);
         series[i].human.push(state[i].human);
         series[i].swarm.push(state[i].swarm);
+        series[i].policy.push(policies[i]);
       }
     }
 
@@ -233,15 +262,19 @@ export class CommandView {
     return this.expected(p, i, this.sim.tick + this.delay[i]).owner === HUMAN;
   }
 
-  issue(from: number, to: number, fraction: number): Order | null {
-    return this.sim.issue(from, to, fraction);
+  send(from: number, to: number, fraction: number): Order | null {
+    return this.issue(from, { kind: "send", to, fraction });
+  }
+
+  issue(from: number, task: Task): Order | null {
+    return this.sim.issue(from, task);
   }
 
   /** Timeline of an order sent now, in years from now. */
   schedule(from: number, to: number) {
     const exec = Math.max(1, this.delay[from]);
     const arrive =
-      exec + travelTicks(distance(this.systems[from], this.systems[to]), HUMAN);
+      exec + travelTicks(distance(this.systems[from], this.systems[to]), RULES.humanSpeed);
     return {
       exec: exec * DT,
       arrive: arrive * DT,

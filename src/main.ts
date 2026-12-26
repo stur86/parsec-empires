@@ -1,5 +1,8 @@
 import { strategist } from "./sim/bots";
-import { DT, HUMAN, NEUTRAL, RULES, SWARM, type Garrison } from "./sim/rules";
+import {
+  DIFFICULTIES, DT, HUMAN, NEUTRAL, RULES, SWARM,
+  type Difficulty, type Garrison, type Policy, type SwarmPowers,
+} from "./sim/rules";
 import { Sim, type SimEvent } from "./sim/sim";
 import { CommandView } from "./sim/view";
 import { Chart, FUTURE_YEARS } from "./ui/chart";
@@ -21,6 +24,10 @@ let seed = 0;
 let speed = 0;
 let resumeSpeed = 0.5;
 let fraction = 0.5;
+/** For the next game; the one being played keeps its own in `sim.powers`. */
+let powers: SwarmPowers = { ...DIFFICULTIES.normal };
+/** While on, orders given on the map repeat until cleared. */
+let ongoing = false;
 let selected: number | null = null;
 let hovered: number | null = null;
 let aim: Aim | null = null;
@@ -31,16 +38,63 @@ let pendingTime = 0;
 
 function newGame(nextSeed: number): void {
   seed = nextSeed;
-  sim = new Sim(seed);
+  sim = new Sim(seed, { ...powers });
   view = new CommandView(sim);
   over = false;
+  setOngoing(false);
   selected = view.home;
   hovered = aim = null;
   pendingTime = 0;
-  history.replaceState(null, "", `?seed=${seed}${AUTOPLAY ? "&auto" : ""}`);
+  history.replaceState(null, "", `?seed=${seed}&swarm=${encodePowers(powers)}${AUTOPLAY ? "&auto" : ""}`);
+  $("difficulty").textContent = difficultyName(sim.powers);
   map.reset(RULES.sectorRadius);
   setSpeed(0);
   refresh();
+}
+
+// Powers are kept in the address, so that a sector can be shared or reloaded.
+const POWER_KEYS = ["growth", "speed", "thinkEvery", "nests"] as const;
+
+const presetOf = (p: SwarmPowers) =>
+  (Object.keys(DIFFICULTIES) as Difficulty[])
+    .find((d) => POWER_KEYS.every((k) => DIFFICULTIES[d][k] === p[k]));
+
+function difficultyName(p: SwarmPowers): string {
+  const d = presetOf(p);
+  return d ? d[0].toUpperCase() + d.slice(1) : "Custom";
+}
+
+const encodePowers = (p: SwarmPowers) =>
+  presetOf(p) ?? POWER_KEYS.map((k) => p[k]).join("_");
+
+const powerButtons = (k: keyof SwarmPowers) =>
+  [...document.querySelectorAll<HTMLButtonElement>(`[data-power="${k}"]`)];
+
+function decodePowers(text: string | null): SwarmPowers {
+  if (text && Object.hasOwn(DIFFICULTIES, text)) return { ...DIFFICULTIES[text as Difficulty] };
+  const values = (text ?? "").split("_").map(Number);
+  // Only values the start screen offers: anything else may not be playable.
+  const valid = values.length === POWER_KEYS.length &&
+    POWER_KEYS.every((k, i) => powerButtons(k).some((b) => Number(b.dataset.value) === values[i]));
+  if (!valid) return { ...DIFFICULTIES.normal };
+  const [growth, speed, thinkEvery, nests] = values;
+  return { growth, speed, thinkEvery, nests };
+}
+
+function setPowers(p: SwarmPowers): void {
+  powers = { ...p };
+  const preset = presetOf(p);
+  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-difficulty]"))
+    b.setAttribute("aria-pressed", String(b.dataset.difficulty === preset));
+  for (const k of POWER_KEYS)
+    for (const b of powerButtons(k))
+      b.setAttribute("aria-pressed", String(Number(b.dataset.value) === p[k]));
+}
+
+/** On the start screen the sector behind it follows; a finished game stays. */
+function choosePowers(p: SwarmPowers): void {
+  setPowers(p);
+  if (!over) newGame(seed);
 }
 
 const randomSeed = () => 1 + Math.floor(Math.random() * 99999);
@@ -74,9 +128,20 @@ function finish(won: boolean): void {
 
 function order(from: number, to: number): void {
   if (over || !canSend(from, to)) return;
-  view.issue(from, to, fraction);
+  if (ongoing) {
+    const policy = { to, keep: 1 - fraction };
+    const { policy: old } = view.intendedPolicy(from);
+    if (old?.to !== to || old.keep !== policy.keep) view.issue(from, { kind: "standing", policy });
+  } else view.send(from, to, fraction);
   showTip(null, 0, 0);
   refresh();
+}
+
+function setOngoing(on: boolean): void {
+  ongoing = on;
+  $("ongoing").setAttribute("aria-pressed", String(on));
+  document.body.classList.toggle("ongoing", on);
+  showTip(null, 0, 0);
 }
 
 const canSend = (from: number, to: number) =>
@@ -127,7 +192,7 @@ function refreshReport(id: number): void {
     : `year ${year(view.knownTick(id) * DT)}`;
   $("r-seen").textContent = describe(seen);
   $("r-now").textContent = describe(view.expected(p, id, view.tick));
-  const rate = seen.owner === NEUTRAL ? s.rate : s.rate * RULES.growth[seen.owner];
+  const rate = s.rate * (seen.owner === SWARM ? sim.powers.growth : 1);
   $("r-eco").textContent = `${s.capacity} / ${rate.toFixed(1)} per yr`;
   systemChart.update({
     now: view.tick,
@@ -145,9 +210,12 @@ function refreshReport(id: number): void {
   const orders = view.pendingOrders()
     .filter((o) => o.from === id && o.execTick > view.tick)
     .map((o) =>
-      `Order: send ${o.fraction * 100}% to ${view.systems[o.to].name}, ` +
+      `Order: ${o.task.kind === "send"
+        ? `send ${o.task.fraction * 100}% to ${view.systems[o.task.to].name}`
+        : describePolicy(o.task.policy)}, ` +
       `received in ${((o.execTick - view.tick) * DT).toFixed(1)} yr`);
-  $("r-traffic").replaceChildren(...[...traffic, ...orders].map((text) => {
+  const more = traffic.length > 4 ? [`and ${traffic.length - 4} more fleets later`] : [];
+  $("r-traffic").replaceChildren(...[...orders, ...traffic.slice(0, 4), ...more].map((text) => {
     const li = document.createElement("li");
     li.textContent = text;
     return li;
@@ -155,11 +223,21 @@ function refreshReport(id: number): void {
 
   const commandable = view.commandable(p, id);
   $("r-orders").hidden = !commandable;
-  if (commandable)
+  if (commandable) {
+    const { policy, confirmed } = view.intendedPolicy(id);
+    $("r-ongoing").hidden = $("r-clear").hidden = !policy;
+    if (policy)
+      $("r-ongoing").textContent =
+        `Ongoing: to ${view.systems[policy.to].name}, all above ${policy.keep * 100}%` +
+        (confirmed ? "" : " (not confirmed)");
     $("r-hint").textContent =
-      id === view.home ? "Drag to a linked system to send ships."
-      : `Drag to a linked system to send ships. Orders take ${s.dist.toFixed(1)} yr to get here.`;
+      `Drag to a linked system to send ships${ongoing ? " regularly" : ""}.` +
+      (id === view.home ? "" : ` Orders take ${s.dist.toFixed(1)} yr to get here.`);
+  }
 }
+
+const describePolicy = (p: Policy | null) =>
+  p ? `keep sending to ${view.systems[p.to].name} above ${p.keep * 100}%` : "stop sending, accumulate";
 
 function eventText(e: SimEvent): string {
   const at = view.systems[e.at].name;
@@ -173,13 +251,17 @@ function eventText(e: SimEvent): string {
     case "held": return `${at} held, attackers destroyed`;
     case "launch": return `${e.ships} ships leave ${at} for ${to}`;
     case "swarm-launch": return `Swarm of ${e.ships} leaves ${at} for ${to}`;
+    case "standing":
+      return e.to === undefined ? `${at} stops its ongoing order` : `${at} starts sending to ${to}`;
+    case "relay": return `${e.ships} ships forwarded from ${at} to ${to}`;
     case "order-failed": return `${at} could not carry out its order`;
   }
 }
 
-/** Swarm launches matter only when aimed at something of ours. */
+/** Leaves out routine relays, and swarm launches not aimed at us. */
 const relevant = (e: SimEvent) =>
-  e.kind !== "swarm-launch" || view.known(e.to!).owner === HUMAN;
+  e.kind !== "relay" &&
+  (e.kind !== "swarm-launch" || view.known(e.to!).owner === HUMAN);
 const ALERTS = new Set(["lost", "battle", "swarm-launch", "order-failed"]);
 let logKey = "";
 
@@ -230,6 +312,15 @@ function showTip(text: string | null, x: number, y: number): void {
 function forecast(from: number, to: number): string {
   const p = view.project(FUTURE_YEARS);
   const plan = view.schedule(from, to);
+  if (ongoing) {
+    const reserve = Math.round(view.systems[from].capacity * (1 - fraction));
+    return [
+      `${view.systems[from].name} to ${view.systems[to].name}, ongoing: all ships above ${reserve}`,
+      `order received        +${plan.exec.toFixed(1)} yr`,
+      `first landing         +${plan.arrive.toFixed(1)} yr at the earliest`,
+      `you will know         +${plan.confirm.toFixed(1)} yr at the earliest`,
+    ].join("\n");
+  }
   const ships = Math.floor(
     view.expected(p, from, view.tick + Math.round(plan.exec / DT)).human * fraction);
   const there = view.expected(p, to, plan.arriveTick);
@@ -277,7 +368,7 @@ canvas.addEventListener("pointermove", (e) => {
     return;
   }
   if (selected !== null && hovered !== null && hovered !== selected && canSend(selected, hovered))
-    showTip(`${forecast(selected, hovered)}\nright-click or drag to send`, e.clientX, e.clientY);
+    showTip(`${forecast(selected, hovered)}\nright-click or drag to ${ongoing ? "set" : "send"}`, e.clientX, e.clientY);
   else showTip(null, 0, 0);
 });
 
@@ -321,6 +412,16 @@ for (const b of document.querySelectorAll<HTMLButtonElement>("[data-fraction]"))
     releaseFocus(b, e);
   };
 
+$("ongoing").onclick = (e) => {
+  setOngoing(!ongoing);
+  releaseFocus($("ongoing"), e);
+};
+$("r-clear").onclick = (e) => {
+  if (!over && selected !== null) view.issue(selected, { kind: "standing", policy: null });
+  releaseFocus($("r-clear"), e);
+  refresh();
+};
+
 window.addEventListener("keydown", (e) => {
   if (!$("overlay").hidden || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === " ") {
@@ -330,8 +431,15 @@ window.addEventListener("keydown", (e) => {
   else if (e.key === "," || e.key === ".") {
     const k = SPEEDS.indexOf(speed) + (e.key === "." ? 1 : -1);
     if (k in SPEEDS) setSpeed(SPEEDS[k]);
-  } else if (e.key === "Escape") select(null);
+  } else if (e.key.toLowerCase() === "o") setOngoing(!ongoing);
+  else if (e.key === "Escape") ongoing ? setOngoing(false) : select(null);
 });
+
+for (const b of document.querySelectorAll<HTMLButtonElement>("[data-difficulty]"))
+  b.onclick = () => choosePowers(DIFFICULTIES[b.dataset.difficulty as Difficulty]);
+for (const k of POWER_KEYS)
+  for (const b of powerButtons(k))
+    b.onclick = () => choosePowers({ ...powers, [k]: Number(b.dataset.value) });
 
 $("o-go").onclick = () => {
   if (over) newGame(seed);
@@ -374,6 +482,8 @@ function frame(now: number): void {
   requestAnimationFrame(frame);
 }
 
+if (AUTOPLAY) document.querySelector("#sector h1")!.append(" (bot playing)");
 setFraction(0.5);
+setPowers(decodePowers(new URLSearchParams(location.search).get("swarm")));
 newGame(Number(new URLSearchParams(location.search).get("seed")) || randomSeed());
 requestAnimationFrame(frame);

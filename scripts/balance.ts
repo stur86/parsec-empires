@@ -1,11 +1,14 @@
 /**
  * Plays many sectors with each bot, split over several processes.
  *
- *   bun run balance [games] [swarm growth, comma separated] [bots, comma separated]
+ *   bun run balance [games] [variants, comma separated] [bots, comma separated]
+ *
+ * A variant is a difficulty, optionally with changes to the swarm's powers or to
+ * any other rule: normal, hard+growth=1.1, easy+nests=2+swarm.confidence=1.5
  */
 import { cpus } from "node:os";
 import { casual, naive, passive, strategist, type Bot } from "../src/sim/bots";
-import { DT, RULES, SWARM } from "../src/sim/rules";
+import { DIFFICULTIES, DT, RULES, type Difficulty, type SwarmPowers } from "../src/sim/rules";
 import { Sim } from "../src/sim/sim";
 import { CommandView } from "../src/sim/view";
 
@@ -13,10 +16,10 @@ const YEARS = 400;
 const bots: Record<string, Bot> = { passive, naive, casual, strategist };
 type Result = { won: number[]; lost: number[] };
 
-function play(bot: Bot, first: number, last: number): Result {
+function play(bot: Bot, powers: SwarmPowers, first: number, last: number): Result {
   const r: Result = { won: [], lost: [] };
   for (let seed = first; seed <= last; seed++) {
-    const sim = new Sim(seed);
+    const sim = new Sim(seed, powers);
     const view = new CommandView(sim);
     while (sim.time < YEARS) {
       sim.step();
@@ -34,19 +37,38 @@ function play(bot: Bot, first: number, last: number): Result {
   return r;
 }
 
+/** Changes RULES in place and returns the swarm's powers. */
+function apply(variant: string): SwarmPowers {
+  const [base, ...changes] = variant.split("+");
+  if (!(base in DIFFICULTIES)) throw new Error(`No such difficulty: ${base}`);
+  const powers: SwarmPowers = { ...DIFFICULTIES[base as Difficulty] };
+  for (const change of changes) {
+    const [path, value] = change.split("=");
+    const keys = path.split(".");
+    const last = keys.pop()!;
+    const target = keys.length || !(last in powers)
+      ? keys.reduce((o: any, k) => o?.[k], RULES)
+      : powers;
+    if (typeof target?.[last] !== "number" || !Number.isFinite(Number(value)))
+      throw new Error(`No such rule or not a number: ${change}`);
+    target[last] = Number(value);
+  }
+  return powers;
+}
+
 const median = (a: number[]) => (a.length ? a.sort((x, y) => x - y)[a.length >> 1].toFixed(0) : "-");
 
 if (process.argv[2] === "--shard") {
-  const [, , , name, growth, first, last] = process.argv;
-  RULES.growth[SWARM] = Number(growth);
-  console.log(JSON.stringify(play(bots[name], Number(first), Number(last))));
+  const [, , , name, variant, first, last] = process.argv;
+  console.log(JSON.stringify(play(bots[name], apply(variant), Number(first), Number(last))));
 } else {
   const games = Number(process.argv[2] ?? 40);
-  const growths = (process.argv[3] ?? String(RULES.growth[SWARM])).split(",");
+  const variants = (process.argv[3] ?? Object.keys(DIFFICULTIES).join()).split(",");
+  variants.forEach(apply); // Fails early on a typing mistake; shards start afresh.
   const names = (process.argv[4] ?? Object.keys(bots).join()).split(",");
   const size = 10;
-  const rows = growths.flatMap((growth) =>
-    names.map((name) => ({ growth, name, won: [] as number[], lost: [] as number[] })));
+  const rows = variants.flatMap((variant) =>
+    names.map((name) => ({ variant, name, won: [] as number[], lost: [] as number[] })));
   const jobs = rows.flatMap((row) =>
     Array.from({ length: Math.ceil(games / size) }, (_, k) =>
       ({ row, first: k * size + 1, last: Math.min(games, (k + 1) * size) })));
@@ -55,7 +77,7 @@ if (process.argv[2] === "--shard") {
   await Promise.all(Array.from({ length: lanes }, async () => {
     for (let job = jobs.shift(); job; job = jobs.shift()) {
       const { row, first, last } = job;
-      const proc = Bun.spawn([process.execPath, import.meta.path, "--shard", row.name, row.growth,
+      const proc = Bun.spawn([process.execPath, import.meta.path, "--shard", row.name, row.variant,
         String(first), String(last)], { stderr: "inherit" });
       const r: Result = JSON.parse(await new Response(proc.stdout).text());
       row.won.push(...r.won);
@@ -63,9 +85,9 @@ if (process.argv[2] === "--shard") {
     }
   }));
   const pct = (n: number) => `${((100 * n) / games).toFixed(0).padStart(3)}%`;
-  for (const { growth, name, won, lost } of rows)
+  for (const { variant, name, won, lost } of rows)
     console.log(
-      `swarm x${growth}  ${name.padEnd(11)} won ${pct(won.length)} (median yr ${median(won)})` +
+      `${variant}  ${name.padEnd(11)} won ${pct(won.length)} (median yr ${median(won)})` +
         `  lost ${pct(lost.length)} (median yr ${median(lost)})` +
         `  undecided ${games - won.length - lost.length}`);
 }

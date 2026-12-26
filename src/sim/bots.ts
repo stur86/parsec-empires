@@ -18,13 +18,13 @@ export const naive: Bot = (v) => {
     if (g.owner !== HUMAN || g.swarm > 0 || g.human < s.capacity * 0.5 || busy.has(s.id)) continue;
     const empty = s.near.find((n) => v.known(n).owner === NEUTRAL);
     if (empty !== undefined) {
-      v.issue(s.id, empty, 0.5);
+      v.send(s.id, empty, 0.5);
       continue;
     }
     const prey = s.near
       .filter((n) => v.known(n).owner === SWARM && v.known(n).swarm < g.human * 0.75)
       .sort((a, b) => v.known(a).swarm - v.known(b).swarm)[0];
-    if (prey !== undefined) v.issue(s.id, prey, 0.75);
+    if (prey !== undefined) v.send(s.id, prey, 0.75);
   }
 };
 
@@ -42,7 +42,7 @@ export const strategist: Bot = (v) => {
   const strength = (i: number) => v.expected(p, i, execTick(i)).human;
   const send = (from: number, to: number, fraction: number) => {
     used.add(from);
-    v.issue(from, to, Math.min(1, fraction));
+    v.send(from, to, Math.min(1, fraction));
   };
 
   // Which of ours are projected to fall? Help only if it can arrive in time.

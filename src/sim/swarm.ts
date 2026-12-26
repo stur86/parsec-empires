@@ -15,7 +15,7 @@ import type { Sim } from "./sim";
  */
 export function swarmThink(sim: Sim): void {
   const cfg = RULES.swarm;
-  const period = Math.round(cfg.thinkEvery / DT);
+  const period = Math.round(sim.powers.thinkEvery / DT);
   sim.state.forEach((g, id) => {
     if ((sim.tick + id * 7) % period !== 0) return;
     if (g.owner !== SWARM || g.human > 0 || g.swarm < cfg.minShips) return;

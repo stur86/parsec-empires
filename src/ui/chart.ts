@@ -19,6 +19,18 @@ export const PAST_YEARS = 45;
 export const FUTURE_YEARS = 30;
 const PAD = { left: 30, right: 8, top: 12, bottom: 16 };
 
+/**
+ * Grid spacing and top of the vertical axis. The top moves in steps, so that
+ * small changes in the data leave the scale alone.
+ */
+export function chartScale(values: Sample[], capacity = 0): { unit: number; top: number } {
+  let peak = Math.max(10, capacity);
+  for (const v of values) peak = Math.max(peak, v.human, v.swarm);
+  peak *= 1.06;
+  const unit = [5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000].find((u) => peak / u <= 3.2) ?? 1e4;
+  return { unit, top: Math.ceil(peak / (unit / 2)) * (unit / 2) };
+}
+
 /** Time series with a bright known part and a faint projected one. */
 export class Chart {
   private hoverX: number | null = null;
@@ -75,14 +87,11 @@ export class Chart {
     const { ctx, w, h } = fit(this.canvas);
     const { from, to } = this.range(d);
     const last = Math.min(to, d.now + Math.round(FUTURE_YEARS / DT));
-    const step = Math.max(1, Math.round((to - from) / (w * 1.2)));
-    const ticks: number[] = [];
-    for (let t = from; t < last; t += step) ticks.push(t);
-    ticks.push(last);
+    // Every tick, even if several share a pixel: skipping some would catch a
+    // narrow peak in one frame and miss it in the next.
+    const ticks = Array.from({ length: last - from + 1 }, (_, k) => from + k);
     const values = ticks.map((t) => d.at(t));
-    const peak = Math.max(10, d.capacity ?? 0, ...values.map((v) => Math.max(v.human, v.swarm)));
-    const unit = [5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000].find((u) => peak / u <= 3.2) ?? 1e4;
-    const top = peak * 1.06;
+    const { unit, top } = chartScale(values, d.capacity);
     const X = (t: number) => PAD.left + ((t - from) / (to - from)) * (w - PAD.left - PAD.right);
     const Y = (v: number) => h - PAD.bottom - (v / top) * (h - PAD.bottom - PAD.top);
 

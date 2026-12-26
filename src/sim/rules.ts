@@ -16,24 +16,30 @@ export type Side = 1 | 2;
 export const DT = 0.05;
 
 export const RULES = {
-  systems: 24,
+  systems: 26,
   sectorRadius: 11,
   minSeparation: 2.1,
   /** Farthest a fleet can travel in one jump. */
-  jumpRange: 4.2,
-  /** Fractions of light speed. */
-  speed: { [HUMAN]: 0.6, [SWARM]: 0.45 } as Record<Side, number>,
-  /** Multiplier on a system's base spawn rate. */
-  growth: { [HUMAN]: 1, [SWARM]: 1.25 } as Record<Side, number>,
+  jumpRange: 5,
+  /** What a generated sector must satisfy, so that no region is cut off. */
+  layout: {
+    /** Longest route from Command, relative to the straight line. */
+    detourFromCommand: 1.4,
+    /** The same between any two systems that are close to each other. */
+    detourNearby: 2.2,
+    /** Widest angle around Command without a system in jump range, degrees. */
+    blindAngle: 150,
+  },
+  /** Speed of human fleets, as a fraction of light speed. */
+  humanSpeed: 0.6,
   /** Ships destroyed per year by each enemy ship present. */
   lethality: 0.35,
   /** Constant extra attrition, so that even battles end. */
   skirmish: 0.6,
   start: { [HUMAN]: 50, [SWARM]: 50 } as Record<Side, number>,
-  swarmNests: 1,
+  /** Smallest group a standing order sends, as a share of capacity. */
+  relayBatch: 0.15,
   swarm: {
-    /** Years between decisions of one nest. */
-    thinkEvery: 1.5,
     /** Nests smaller than this stay put. */
     minShips: 14,
     colonise: 0.35,
@@ -44,6 +50,26 @@ export const RULES = {
   },
 };
 
+/** What the player can tune about the swarm, fixed for the length of a game. */
+export interface SwarmPowers {
+  /** Spawn rate relative to a human system of the same size. */
+  growth: number;
+  /** Fleet speed, as a fraction of light speed. */
+  speed: number;
+  /** Years between decisions of one nest. */
+  thinkEvery: number;
+  /** Nests at the start. */
+  nests: number;
+}
+
+export const DIFFICULTIES = {
+  easy: { growth: 0.75, speed: 0.3, thinkEvery: 5, nests: 1 },
+  normal: { growth: 0.75, speed: 0.4, thinkEvery: 3, nests: 1 },
+  hard: { growth: 1, speed: 0.4, thinkEvery: 3, nests: 1 },
+  brutal: { growth: 1.25, speed: 0.4, thinkEvery: 1.5, nests: 1 },
+} satisfies Record<string, SwarmPowers>;
+export type Difficulty = keyof typeof DIFFICULTIES;
+
 export interface Garrison {
   owner: Owner;
   human: number;
@@ -52,12 +78,12 @@ export interface Garrison {
 
 export interface Economy {
   capacity: number;
-  /** Ships per year at growth multiplier 1. */
+  /** Ships per year under human rule. */
   rate: number;
 }
 
 /** One tick of spawning or fighting, in place. */
-export function advance(g: Garrison, eco: Economy): void {
+export function advance(g: Garrison, eco: Economy, powers: SwarmPowers): void {
   if (g.human > 0 && g.swarm > 0) {
     const h = g.human;
     const s = g.swarm;
@@ -66,9 +92,9 @@ export function advance(g: Garrison, eco: Economy): void {
     return;
   }
   if (g.owner === HUMAN && g.human < eco.capacity)
-    g.human = Math.min(eco.capacity, g.human + eco.rate * RULES.growth[HUMAN] * DT);
+    g.human = Math.min(eco.capacity, g.human + eco.rate * DT);
   else if (g.owner === SWARM && g.swarm < eco.capacity)
-    g.swarm = Math.min(eco.capacity, g.swarm + eco.rate * RULES.growth[SWARM] * DT);
+    g.swarm = Math.min(eco.capacity, g.swarm + eco.rate * powers.growth * DT);
 }
 
 /** Hands the system to whoever is left standing, if that is not the owner. */
@@ -81,7 +107,24 @@ export function settle(g: Garrison): void {
 export const detachment = (ships: number, fraction: number): number =>
   Math.floor(ships * fraction + 1e-9);
 
-export const travelTicks = (distance: number, side: Side): number =>
-  Math.max(1, Math.ceil(distance / RULES.speed[side] / DT));
+/** Standing order of a system: pass everything above `keep` on to `to`. */
+export interface Policy {
+  to: number;
+  /** Share of capacity that stays behind. */
+  keep: number;
+}
+
+/**
+ * Ships a standing order launches right now, or 0. It waits until a worthwhile
+ * group has gathered, and never sends ships out of a battle.
+ */
+export function surplus(g: Garrison, eco: Economy, policy: Policy | null): number {
+  if (!policy || g.owner !== HUMAN || g.swarm > 0) return 0;
+  const excess = g.human - eco.capacity * policy.keep;
+  return excess >= eco.capacity * RULES.relayBatch ? Math.floor(excess + 1e-9) : 0;
+}
+
+export const travelTicks = (distance: number, speed: number): number =>
+  Math.max(1, Math.ceil(distance / speed / DT));
 
 export const lightTicks = (distance: number): number => Math.ceil(distance / DT - 1e-9);

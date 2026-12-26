@@ -13,6 +13,7 @@
 <header class="box" id="sector">
   <h1>Parsec Empires</h1>
   <div class="row"><span>Year</span><b id="year"></b></div>
+  <div class="row"><span>Swarm</span><b id="difficulty"></b></div>
   <div class="row"><span>Systems held</span><b id="held"></b></div>
   <h2>Sector strength <small>all ships</small></h2>
   <canvas id="sector-chart" class="chart"></canvas>
@@ -54,6 +55,11 @@
       <button data-fraction="0.25">25%</button><button data-fraction="0.5">50%</button>
       <button data-fraction="0.75">75%</button><button data-fraction="1">100%</button>
     </div>
+    <div class="modes">
+      <button id="ongoing" aria-pressed="false" title="Orders repeat until cleared (O)">Ongoing orders</button>
+      <button id="r-clear">Clear orders</button>
+    </div>
+    <p id="r-ongoing"></p>
     <p id="r-hint"></p>
   </div>
 </section>
@@ -69,6 +75,8 @@
       <ul>
         <li><b>Drag</b> from one of your systems to a neighbour to send ships, or select it
         and <b>right-click</b> the target. Orders cannot be recalled.</li>
+        <li>Switch on <b>Ongoing orders</b> and the same gestures set up a regular
+        convoy: the system keeps sending whatever it has above its reserve.</li>
         <li>Garrisons grow up to capacity. Where both sides meet, each destroys the other
         in proportion to its own numbers, until one is left.</li>
         <li>The swarm is hungry, not clever: it takes any empty system, and strikes any
@@ -77,7 +85,43 @@
       </ul>
       <p>Destroy every swarm nest. Do not lose Command.</p>
       <p class="keys"><kbd>Space</kbd> pause <kbd>1</kbd>–<kbd>4</kbd> share to send
-      <kbd>,</kbd> <kbd>.</kbd> speed <kbd>wheel</kbd> zoom <kbd>drag</kbd> pan</p>
+      <kbd>O</kbd> ongoing orders <kbd>,</kbd> <kbd>.</kbd> speed <kbd>wheel</kbd> zoom <kbd>drag</kbd> pan</p>
+    </div>
+    <div id="o-settings">
+      <div class="seg main" role="group" aria-label="Difficulty">
+        <span>Difficulty</span>
+        <button data-difficulty="easy">Easy</button>
+        <button data-difficulty="normal">Normal</button>
+        <button data-difficulty="hard">Hard</button>
+        <button data-difficulty="brutal">Brutal</button>
+      </div>
+      <div class="seg" role="group" aria-label="Swarm spawn rate, against yours">
+        <span>Swarm spawn rate, against yours</span>
+        <button data-power="growth" data-value="0.5">50%</button>
+        <button data-power="growth" data-value="0.75">75%</button>
+        <button data-power="growth" data-value="1">100%</button>
+        <button data-power="growth" data-value="1.25">125%</button>
+        <button data-power="growth" data-value="1.5">150%</button>
+      </div>
+      <div class="seg" role="group" aria-label="Swarm fleet speed (yours: 0.6c)">
+        <span>Swarm fleet speed (yours: 0.6c)</span>
+        <button data-power="speed" data-value="0.3">0.3c</button>
+        <button data-power="speed" data-value="0.4">0.4c</button>
+        <button data-power="speed" data-value="0.5">0.5c</button>
+        <button data-power="speed" data-value="0.6">0.6c</button>
+      </div>
+      <div class="seg" role="group" aria-label="Nests decide every">
+        <span>Nests decide every</span>
+        <button data-power="thinkEvery" data-value="5">5 yr</button>
+        <button data-power="thinkEvery" data-value="3">3 yr</button>
+        <button data-power="thinkEvery" data-value="1.5">1.5 yr</button>
+      </div>
+      <div class="seg" role="group" aria-label="Nests at the start">
+        <span>Nests at the start</span>
+        <button data-power="nests" data-value="1">1</button>
+        <button data-power="nests" data-value="2">2</button>
+        <button data-power="nests" data-value="3">3</button>
+      </div>
     </div>
     <div class="actions">
       <button id="o-go">Take command</button>

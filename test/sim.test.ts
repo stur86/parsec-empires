@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { strategist } from "../src/sim/bots";
-import { distance, generateMap } from "../src/sim/map";
-import { advance, DT, HUMAN, lightTicks, NEUTRAL, RULES, settle, SWARM, type Garrison } from "../src/sim/rules";
+import { distance, generateMap, routes, wellConnected } from "../src/sim/map";
+import { advance, DIFFICULTIES, DT, HUMAN, lightTicks, NEUTRAL, RULES, settle, SWARM, type Garrison } from "../src/sim/rules";
 import { Sim } from "../src/sim/sim";
 import { CommandView } from "../src/sim/view";
+import { chartScale } from "../src/ui/chart";
 
 const run = (sim: Sim, years: number) => {
   for (let i = 0; i < Math.round(years / DT); i++) sim.step();
@@ -16,11 +17,24 @@ describe("map", () => {
       expect(m).toEqual(generateMap(seed));
       expect(m.systems).toHaveLength(RULES.systems);
       expect(m.systems[0].dist).toBe(0);
-      const seen = new Set([0]);
-      for (const id of seen) for (const n of m.systems[id].near) seen.add(n);
-      expect(seen.size).toBe(RULES.systems);
+      routes(m.systems)[0].forEach((r, i) => {
+        if (i) expect(r / m.systems[i].dist).toBeLessThanOrEqual(RULES.layout.detourFromCommand);
+      });
       expect(new Set(m.systems.map((s) => s.name)).size).toBe(RULES.systems);
     }
+  });
+});
+
+describe("layout check", () => {
+  test("rejects a system that can only be reached the long way round", () => {
+    const at = (r: number, deg: number) =>
+      ({ x: r * Math.cos((deg * Math.PI) / 180), y: r * Math.sin((deg * Math.PI) / 180) });
+    const hub = [{ x: 0, y: 0 }, at(4, 0), at(4, 90), at(4, 180), at(4, 270)];
+    expect(wellConnected(hub)).toBe(true);
+    expect(wellConnected([...hub, at(8, 180)])).toBe(true);
+    const far = [...hub, at(8.5, 20), at(10, 45), at(8.5, 62)];
+    expect(routes(far)[0][7]).toBeLessThan(Infinity);
+    expect(wellConnected(far)).toBe(false);
   });
 });
 
@@ -28,15 +42,15 @@ describe("local rules", () => {
   const eco = { capacity: 40, rate: 2 };
   test("fleets spawn at a fixed rate up to capacity", () => {
     const g: Garrison = { owner: HUMAN, human: 10, swarm: 0 };
-    for (let i = 0; i < 1 / DT; i++) advance(g, eco);
-    expect(g.human).toBeCloseTo(10 + 2 * RULES.growth[HUMAN]);
-    for (let i = 0; i < 100 / DT; i++) advance(g, eco);
+    for (let i = 0; i < 1 / DT; i++) advance(g, eco, DIFFICULTIES.normal);
+    expect(g.human).toBeCloseTo(10 + 2);
+    for (let i = 0; i < 100 / DT; i++) advance(g, eco, DIFFICULTIES.normal);
     expect(g.human).toBe(40);
   });
   test("the larger force wins, one side remains, and it takes the system", () => {
     const g: Garrison = { owner: SWARM, human: 50, swarm: 30 };
     let n = 0;
-    while (g.human > 0 && g.swarm > 0 && n++ < 1e5) advance(g, eco);
+    while (g.human > 0 && g.swarm > 0 && n++ < 1e5) advance(g, eco, DIFFICULTIES.normal);
     settle(g);
     expect(g.swarm).toBe(0);
     expect(g.owner).toBe(HUMAN);
@@ -70,7 +84,7 @@ describe("light speed", () => {
     sim.swarmActive = false;
     const post = sim.systems.find((s) => s.dist > 5)!;
     sim.state[post.id] = { owner: HUMAN, human: 30, swarm: 0 };
-    const order = sim.issue(post.id, post.near[0], 0.5)!;
+    const order = sim.issue(post.id, { kind: "send", to: post.near[0], fraction: 0.5 })!;
     expect(order.execTick * DT).toBeGreaterThanOrEqual(post.dist);
     while (sim.tick < order.execTick - 1) sim.step();
     expect(sim.fleets).toHaveLength(0);
@@ -81,7 +95,7 @@ describe("light speed", () => {
   test("orders beyond jump range are refused", () => {
     const sim = new Sim(5);
     const far = sim.systems.find((s) => distance(s, sim.systems[0]) > RULES.jumpRange)!;
-    expect(sim.issue(0, far.id, 0.5)).toBeNull();
+    expect(sim.issue(0, { kind: "send", to: far.id, fraction: 0.5 })).toBeNull();
   });
 
   test("an observed fleet lies on the past light cone and never moves back", () => {
@@ -103,15 +117,108 @@ describe("light speed", () => {
   });
 });
 
+describe("standing orders", () => {
+  const setup = () => {
+    const sim = new Sim(5);
+    sim.swarmActive = false;
+    const post = sim.systems.find((s) => s.dist > 5)!;
+    sim.state[post.id] = { owner: HUMAN, human: post.capacity, swarm: 0 };
+    const policy = { to: post.near[0], keep: 0.5 };
+    const order = sim.issue(post.id, { kind: "standing", policy })!;
+    return { sim, post, policy, order };
+  };
+
+  test("start when the order arrives, then keep the reserve and send regularly", () => {
+    const { sim, post, policy, order } = setup();
+    while (sim.tick < order.execTick - 1) sim.step();
+    expect(sim.fleets).toHaveLength(0);
+    sim.step();
+    expect(sim.fleets).toHaveLength(1);
+    run(sim, 60);
+    const sent = sim.events.filter((e) => e.kind === "relay" && e.at === post.id);
+    expect(sent.length).toBeGreaterThan(4);
+    for (const e of sent) expect(e.ships!).toBeGreaterThanOrEqual(Math.floor(post.capacity * RULES.relayBatch));
+    const after = sim.history[post.id].human.slice(order.execTick);
+    expect(Math.min(...after)).toBeGreaterThanOrEqual(post.capacity * policy.keep - 1e-6);
+  });
+
+  test("can be revoked, and end when the system falls", () => {
+    const a = setup();
+    run(a.sim, 20);
+    a.sim.issue(a.post.id, { kind: "standing", policy: null });
+    run(a.sim, 20);
+    expect(a.sim.policies[a.post.id]).toBeNull();
+    const b = setup();
+    run(b.sim, 20);
+    expect(b.sim.policies[b.post.id]).toEqual(b.policy);
+    b.sim.state[b.post.id].swarm = 500;
+    run(b.sim, 20);
+    expect(b.sim.state[b.post.id].owner).toBe(SWARM);
+    expect(b.sim.policies[b.post.id]).toBeNull();
+  });
+
+  test("are not seen in force before their light returns", () => {
+    const { sim, post, policy, order } = setup();
+    const view = new CommandView(sim);
+    while (sim.tick < order.execTick + lightTicks(post.dist) - 1) sim.step();
+    expect(view.knownPolicy(post.id)).toBeNull();
+    expect(view.intendedPolicy(post.id)).toEqual({ policy, confirmed: false });
+    sim.step();
+    expect(view.intendedPolicy(post.id)).toEqual({ policy, confirmed: true });
+  });
+});
+
+describe("difficulty", () => {
+  test("changes the swarm but not the sector", () => {
+    const easy = new Sim(9, DIFFICULTIES.easy);
+    const many = new Sim(9, { ...DIFFICULTIES.easy, growth: 1.5, speed: 0.5, nests: 3 });
+    const places = (s: Sim) => s.systems.map((p) => [p.name, p.x, p.y]);
+    expect(places(many)).toEqual(places(easy));
+    const nests = (s: Sim) => s.state.flatMap((g, i) => (g.owner === SWARM ? [i] : []));
+    expect(nests(easy)).toHaveLength(1);
+    expect(nests(many)).toHaveLength(3);
+    const nest = nests(easy)[0];
+    for (const sim of [easy, many]) {
+      sim.swarmActive = false;
+      run(sim, 2);
+      const eco = sim.systems[nest];
+      expect(sim.state[nest].swarm).toBeCloseTo(RULES.start[SWARM] + 2 * eco.rate * sim.powers.growth);
+      const f = sim.launch(SWARM, nest, eco.near[0], 0.5)!;
+      expect((f.arriveTick - f.departTick) * DT)
+        .toBeCloseTo(distance(eco, sim.systems[eco.near[0]]) / sim.powers.speed, 0);
+    }
+  });
+});
+
+describe("chart scale", () => {
+  const flat = (n: number, human: number) => Array.from({ length: n }, () => ({ human, swarm: 0 }));
+  test("counts a peak one tick wide, wherever it falls", () => {
+    for (let k = 0; k < 20; k++) {
+      const values = flat(20, 100);
+      values[k] = { human: 160, swarm: 0 };
+      expect(chartScale(values, 100).top).toBeGreaterThan(160);
+    }
+  });
+  test("holds still while a full system varies slightly", () => {
+    const tops = [100, 101, 103, 107, 110].map((h) => chartScale(flat(5, h), 100).top);
+    expect(new Set(tops).size).toBe(1);
+  });
+});
+
 describe("projection", () => {
   test("is exact when the enemy does nothing unexpected", () => {
-    const sim = new Sim(11);
+    const sim = new Sim(11, { growth: 1.25, speed: 0.5, thinkEvery: 3, nests: 2 });
     sim.swarmActive = false;
     const view = new CommandView(sim);
     for (let y = 0; y < 60; y++) {
       run(sim, 1);
       strategist(view);
+      // A changing mix of standing orders, some still on their way at the end.
+      const s = sim.systems[(y * 5) % sim.systems.length];
+      const policy = y % 4 ? { to: s.near[y % s.near.length], keep: (y % 3) / 4 } : null;
+      if (view.known(s.id).owner === HUMAN) view.issue(s.id, { kind: "standing", policy });
     }
+    expect(sim.events.some((e) => e.kind === "relay")).toBe(true);
     expect(view.pendingOrders().length + view.fleets().length).toBeGreaterThan(0);
     const p = view.project(25);
     while (sim.tick < p.endTick) sim.step();

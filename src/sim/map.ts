@@ -39,23 +39,97 @@ export interface SectorMap {
   nests: number[];
 }
 
-export function generateMap(seed: number): SectorMap {
+export function generateMap(seed: number, nestCount = 1): SectorMap {
   const rng = mulberry32(seed);
   for (;;) {
-    const map = attempt(rng);
+    const map = attempt(rng, nestCount);
     if (map) return map;
   }
 }
 
-function attempt(rng: () => number): SectorMap | null {
-  const points = [{ x: 0, y: 0 }];
-  for (let tries = 0; points.length < RULES.systems; tries++) {
-    if (tries > 4000) return null;
-    const r = RULES.sectorRadius * Math.sqrt(rng());
+interface Point {
+  x: number;
+  y: number;
+}
+
+/** Random points, then each moved to the middle of the area closest to it. */
+function scatter(rng: () => number): Point[] {
+  const R = RULES.sectorRadius;
+  const points: Point[] = [{ x: 0, y: 0 }];
+  while (points.length < RULES.systems) {
+    const r = R * Math.sqrt(rng());
     const a = rng() * Math.PI * 2;
-    const p = { x: r * Math.cos(a), y: r * Math.sin(a) };
-    if (points.every((q) => distance(p, q) >= RULES.minSeparation)) points.push(p);
+    points.push({ x: r * Math.cos(a), y: r * Math.sin(a) });
   }
+  const sums = points.map(() => ({ x: 0, y: 0, n: 0 }));
+  for (let x = -R; x <= R; x++)
+    for (let y = -R; y <= R; y++) {
+      if (Math.hypot(x, y) > R) continue;
+      let best = 0;
+      let reach = Infinity;
+      // Runs millions of times over the rejected attempts, hence the plain loop.
+      for (let i = 0; i < points.length; i++) {
+        const dx = points[i].x - x;
+        const dy = points[i].y - y;
+        const d = dx * dx + dy * dy;
+        if (d < reach) {
+          reach = d;
+          best = i;
+        }
+      }
+      sums[best].x += x;
+      sums[best].y += y;
+      sums[best].n++;
+    }
+  // Command stays at the origin.
+  return points.map((p, i) =>
+    i === 0 || !sums[i].n ? p : { x: sums[i].x / sums[i].n, y: sums[i].y / sums[i].n });
+}
+
+/** Shortest route between every two points, in jumps within range. */
+export function routes(points: readonly Point[]): number[][] {
+  const d = points.map((a) =>
+    points.map((b) => (distance(a, b) <= RULES.jumpRange ? distance(a, b) : Infinity)));
+  for (let k = 0; k < d.length; k++) {
+    const via = d[k];
+    for (const row of d) {
+      const first = row[k];
+      if (first === Infinity) continue;
+      for (let j = 0; j < row.length; j++)
+        if (first + via[j] < row[j]) row[j] = first + via[j];
+    }
+  }
+  return d;
+}
+
+/** Rejects crowding, unreachable corners, long ways round and blind sides. */
+export function wellConnected(points: readonly Point[]): boolean {
+  const { detourFromCommand, detourNearby, blindAngle } = RULES.layout;
+  for (let i = 0; i < points.length; i++)
+    for (let j = 0; j < i; j++)
+      if (distance(points[i], points[j]) < RULES.minSeparation) return false;
+
+  const bearings = points.slice(1)
+    .filter((p) => distance(p, points[0]) <= RULES.jumpRange)
+    .map((p) => (Math.atan2(p.y, p.x) * 180) / Math.PI)
+    .sort((a, b) => a - b);
+  if (!bearings.length) return false;
+  bearings.push(bearings[0] + 360);
+  if (bearings.some((b, i) => i > 0 && b - bearings[i - 1] > blindAngle)) return false;
+
+  const route = routes(points);
+  for (let i = 0; i < points.length; i++)
+    for (let j = 0; j < i; j++) {
+      const straight = distance(points[i], points[j]);
+      if (j === 0 && route[i][j] > straight * detourFromCommand) return false;
+      if (straight < RULES.jumpRange * 1.6 && route[i][j] > straight * detourNearby) return false;
+    }
+  return true;
+}
+
+function attempt(rng: () => number, nestCount: number): SectorMap | null {
+  const points = scatter(rng);
+  if (!wellConnected(points)) return null;
   const names = [...NAMES];
   const systems = points.map((p, id): StarSystem => {
     const size = id === 0 ? 4 : 1 + Math.floor(rng() * 3.4);
@@ -77,14 +151,9 @@ function attempt(rng: () => number): SectorMap | null {
       .sort((a, b) => distance(a, s) - distance(b, s))
       .map((o) => o.id);
 
-  if (systems[0].near.length < 3) return null;
-  const seen = new Set([0]);
-  for (const id of seen) for (const n of systems[id].near) seen.add(n);
-  if (seen.size < systems.length) return null;
-
   // The swarm enters from the rim; further nests start far from the first.
   const nests: number[] = [];
-  while (nests.length < RULES.swarmNests) {
+  while (nests.length < nestCount) {
     const score = (s: StarSystem) =>
       s.dist + nests.reduce((sum, n) => sum + distance(s, systems[n]) / 2, 0);
     const pick = systems

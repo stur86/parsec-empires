@@ -14,16 +14,18 @@ bun test
 bun run typecheck
 ```
 
-`?seed=7` in the address picks a sector. Adding `&auto` lets a bot play it.
+`?seed=7&swarm=hard` in the address picks a sector and a difficulty. Adding `&auto` lets a bot play it.
 
 ## Rules
 
 - Systems spawn ships at a fixed rate up to capacity. Empty ones go to whoever arrives.
-- Fleets jump up to 4.2 LY: human ones at 0.6c, swarm ones at 0.45c.
+- Fleets jump up to 5 LY: human ones at 0.6c, swarm ones slower.
 - Where both sides meet, each loses ships in proportion to the other's numbers
   until one is left, who takes the system.
-- The swarm spawns 25% faster. Each nest acts alone on what it can see from
-  where it is: settle an empty neighbour, else strike a human system that looks
+- An ongoing order makes a system send everything above a reserve to a neighbour
+  (sending 25% keeps 75% of capacity in reserve), each time a worthwhile group
+  has gathered. It travels at light speed too, and lapses if the system falls.
+- Each nest acts alone on what it can see from where it is: settle an empty neighbour, else strike a human system that looks
   weaker, else, when full, drift to another nest.
 - You win when the light of the last nest's end reaches you. You lose with Command.
 
@@ -44,12 +46,16 @@ exact unless the swarm does something not yet seen; the tests check both.
 
 ## Balance
 
-`bun run balance [games] [swarm growth,...] [bots,...]` plays many sectors in
-parallel. At the current settings, over 60 sectors:
+`bun run balance [games] [variants,...] [bots,...]` plays many sectors in
+parallel. A variant is a difficulty with optional changes, such as
+`hard+growth=1.1+nests=2`. The difficulties are in `DIFFICULTIES` in
+`src/sim/rules.ts`; the start screen also sets each power by itself.
 
-| Bot | Wins | Plays like |
-| --- | --- | --- |
-| `strategist` | 90% | Plans on projections, every year |
-| `casual` | 75% | The same, but looks in every five years |
-| `naive` | 0% | Treats old news as current, never defends |
-| `passive` | 0% | Does nothing |
+Wins over 60 sectors:
+
+| Bot | Easy | Normal | Hard | Brutal | Plays like |
+| --- | --- | --- | --- | --- | --- |
+| `strategist` | 100% | 97% | 92% | 70% | Plans on projections, every year |
+| `casual` | 98% | 83% | 67% | 22% | The same, but looks in every five years |
+| `naive` | 5% | 3% | 0% | 0% | Treats old news as current, never defends |
+| `passive` | 0% | 0% | 0% | 0% | Does nothing |

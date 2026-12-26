@@ -63,6 +63,12 @@ small { color: var(--dim); font-weight: 400; font-size: 11px; margin-left: 4px; 
 #r-hint { margin: 6px 0 0; color: var(--dim); }
 .seg { display: flex; gap: 4px; align-items: center; }
 .seg span { color: var(--dim); margin-right: auto; }
+.modes { display: flex; justify-content: space-between; margin-top: 8px; }
+#r-ongoing { margin: 6px 0 0; }
+#ongoing[aria-pressed="true"] { background: var(--human); border-color: var(--human); color: #070b12; }
+body.ongoing::after {
+  content: ""; position: fixed; inset: 0; border: 2px solid var(--human); pointer-events: none;
+}
 button {
   font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--line);
   padding: 4px 9px; cursor: pointer;
@@ -76,10 +82,14 @@ button[aria-pressed="true"] { background: #dfe7f2; color: #070b12; border-color:
   position: fixed; inset: 0; display: grid; place-items: center; padding: 16px;
   background: rgba(4, 7, 12, 0.62); z-index: 5;
 }
-.card { position: static; max-width: 560px; max-height: 100%; overflow: auto; padding: 24px 28px; font-size: 13px; }
+.card { position: static; max-width: 600px; max-height: 100%; overflow: auto; padding: 24px 28px; font-size: 13px; }
 .card h1 { font-size: 20px; }
 .card ul { padding-left: 18px; }
 .card li { margin: 5px 0; }
+#o-settings { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+#o-settings .seg { margin-top: 5px; flex-wrap: wrap; }
+#o-settings .main { margin-bottom: 12px; }
+#o-settings .main span { color: var(--ink); font-weight: 600; }
 .keys { color: var(--dim); }
 kbd { font: inherit; color: var(--ink); border: 1px solid var(--line); padding: 0 5px; }
 .actions { display: flex; gap: 8px; margin-top: 16px; }
