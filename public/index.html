@@ -7,11 +7,11 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='3' fill='%233d9be0'/><circle cx='8' cy='8' r='7' fill='none' stroke='%233d9be0'/></svg>">
 <link rel="stylesheet" href="./style.css">
 </head>
-<body>
+<body class="title-screen">
 <canvas id="map" aria-label="Tactical map of the sector"></canvas>
 
 <header class="box" id="sector">
-  <h1>Parsec Empires</h1>
+  <div class="title"><h1>Parsec Empires</h1><button id="menu" title="Pause and open the menu (Esc)">Menu</button></div>
   <div class="row"><span>Year</span><b id="year"></b></div>
   <div class="row"><span>Swarm</span><b id="difficulty"></b></div>
   <div class="row"><span>Systems held</span><b id="held"></b></div>
@@ -67,34 +67,27 @@
 <div id="tip" class="box" hidden></div>
 
 <div id="overlay">
-  <div class="box card">
-    <h1 id="o-title">Parsec Empires</h1>
-    <div id="o-text">
-      <p>You sit at Command. Everything you see of another system is as old as its
-      distance in light years, and every order takes as long to get there.</p>
-      <ul>
-        <li><b>Drag</b> from one of your systems to a neighbour to send ships, or select it
-        and <b>right-click</b> the target. Orders cannot be recalled.</li>
-        <li>Switch on <b>Ongoing orders</b> and the same gestures set up a regular
-        convoy: the system keeps sending whatever it has above its reserve.</li>
-        <li>Garrisons grow up to capacity. Where both sides meet, each destroys the other
-        in proportion to its own numbers, until one is left.</li>
-        <li>The swarm is hungry, not clever: it takes any empty system, and strikes any
-        that looks weaker than itself.</li>
-        <li>Bright lines are what you know. Faint ones are a guess.</li>
-      </ul>
-      <p>Destroy every swarm nest. Do not lose Command.</p>
-      <p class="keys"><kbd>Space</kbd> pause <kbd>1</kbd>–<kbd>4</kbd> share to send
-      <kbd>O</kbd> ongoing orders <kbd>,</kbd> <kbd>.</kbd> speed <kbd>wheel</kbd> zoom <kbd>drag</kbd> pan</p>
+  <main class="page" id="page-menu">
+    <h1><canvas id="logo" role="img" aria-label="Parsec Empires"></canvas></h1>
+    <nav class="menu" aria-label="Main menu">
+      <button id="m-continue">Continue</button>
+      <button id="m-linked"></button>
+      <button id="m-new">New Game</button>
+      <button id="m-help">How To Play</button>
+    </nav>
+  </main>
+
+  <section class="page box card" id="page-new" aria-labelledby="new-title" hidden>
+    <h1 id="new-title">New Game</h1>
+    <div class="levels" role="group" aria-label="Difficulty">
+      <button data-difficulty="easy">Easy</button>
+      <button data-difficulty="normal">Normal</button>
+      <button data-difficulty="hard">Hard</button>
+      <button data-difficulty="brutal">Brutal</button>
     </div>
-    <div id="o-settings">
-      <div class="seg main" role="group" aria-label="Difficulty">
-        <span>Difficulty</span>
-        <button data-difficulty="easy">Easy</button>
-        <button data-difficulty="normal">Normal</button>
-        <button data-difficulty="hard">Hard</button>
-        <button data-difficulty="brutal">Brutal</button>
-      </div>
+    <p id="n-powers"></p>
+    <details id="n-advanced">
+      <summary>Advanced Settings</summary>
       <div class="seg" role="group" aria-label="Swarm spawn rate, against yours">
         <span>Swarm spawn rate, against yours</span>
         <button data-power="growth" data-value="0.5">50%</button>
@@ -122,12 +115,49 @@
         <button data-power="nests" data-value="2">2</button>
         <button data-power="nests" data-value="3">3</button>
       </div>
-    </div>
+      <div class="seg" id="n-sector" role="group" aria-label="Sector">
+        <span>Sector</span>
+        <button id="n-random">Random</button>
+        <button id="n-same"></button>
+      </div>
+    </details>
     <div class="actions">
-      <button id="o-go">Take command</button>
-      <button id="o-new">Another sector</button>
+      <button class="primary" id="n-start">Start</button>
+      <button data-back>Back</button>
     </div>
-  </div>
+  </section>
+
+  <section class="page box card" id="page-help" aria-labelledby="help-title" hidden>
+    <h1 id="help-title">How To Play</h1>
+    <p>You sit at Command. Everything you see of another system is as old as its
+    distance in light years, and every order takes as long to get there.</p>
+    <ul>
+      <li><b>Drag</b> from one of your systems to a neighbour to send ships, or select it
+      and <b>right-click</b> the target. Orders cannot be recalled.</li>
+      <li>Switch on <b>Ongoing orders</b> and the same gestures set up a regular
+      convoy: the system keeps sending whatever it has above its reserve.</li>
+      <li>Garrisons grow up to capacity. Where both sides meet, each destroys the other
+      in proportion to its own numbers, until one is left.</li>
+      <li>The swarm is hungry, not clever: it takes any empty system, and strikes any
+      that looks weaker than itself.</li>
+      <li>Bright lines are what you know. Faint ones are a guess.</li>
+    </ul>
+    <p>Destroy every swarm nest. Do not lose Command.</p>
+    <p class="keys"><kbd>Space</kbd> pause <kbd>1</kbd>–<kbd>4</kbd> share to send
+    <kbd>O</kbd> ongoing orders <kbd>,</kbd> <kbd>.</kbd> speed <kbd>wheel</kbd> zoom <kbd>drag</kbd> pan
+    <kbd>Esc</kbd> deselect, then menu</p>
+    <div class="actions"><button data-back>Back</button></div>
+  </section>
+
+  <section class="page box card" id="page-end" aria-labelledby="e-title" hidden>
+    <h1 id="e-title"></h1>
+    <p id="e-text"></p>
+    <div class="actions">
+      <button class="primary" id="e-new">New Game</button>
+      <button id="e-again">Same sector again</button>
+      <button data-back>Main Menu</button>
+    </div>
+  </section>
 </div>
 <script type="module" src="./main.js"></script>
 </body>

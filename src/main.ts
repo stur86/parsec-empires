@@ -6,6 +6,7 @@ import {
 import { Sim, type SimEvent } from "./sim/sim";
 import { CommandView } from "./sim/view";
 import { Chart, FUTURE_YEARS } from "./ui/chart";
+import { startLogo } from "./ui/logo";
 import { MapRenderer, type Aim } from "./ui/map";
 import { factionColor, FIRST_YEAR } from "./ui/theme";
 
@@ -32,6 +33,12 @@ let selected: number | null = null;
 let hovered: number | null = null;
 let aim: Aim | null = null;
 let over = false;
+/** False while the sector is only a backdrop to the start menu. */
+let started = false;
+/** The new game page can repeat the last sector instead of a random one. */
+let sameSector = false;
+/** Speed to go back to when the menu closes. */
+let menuSpeed = 0.5;
 let pendingTime = 0;
 
 // ---------------------------------------------------------------- game flow
@@ -45,11 +52,18 @@ function newGame(nextSeed: number): void {
   selected = view.home;
   hovered = aim = null;
   pendingTime = 0;
-  history.replaceState(null, "", `?seed=${seed}&swarm=${encodePowers(powers)}${AUTOPLAY ? "&auto" : ""}`);
   $("difficulty").textContent = difficultyName(sim.powers);
   map.reset(RULES.sectorRadius);
   setSpeed(0);
   refresh();
+}
+
+function startGame(nextSeed: number): void {
+  newGame(nextSeed);
+  started = true;
+  history.replaceState(null, "", `?seed=${seed}&swarm=${encodePowers(powers)}${AUTOPLAY ? "&auto" : ""}`);
+  document.body.classList.remove("title-screen");
+  closeOverlay(0.5);
 }
 
 // Powers are kept in the address, so that a sector can be shared or reloaded.
@@ -73,13 +87,17 @@ const powerButtons = (k: keyof SwarmPowers) =>
 function decodePowers(text: string | null): SwarmPowers {
   if (text && Object.hasOwn(DIFFICULTIES, text)) return { ...DIFFICULTIES[text as Difficulty] };
   const values = (text ?? "").split("_").map(Number);
-  // Only values the start screen offers: anything else may not be playable.
+  // Only values the new game page offers: anything else may not be playable.
   const valid = values.length === POWER_KEYS.length &&
     POWER_KEYS.every((k, i) => powerButtons(k).some((b) => Number(b.dataset.value) === values[i]));
   if (!valid) return { ...DIFFICULTIES.normal };
   const [growth, speed, thinkEvery, nests] = values;
   return { growth, speed, thinkEvery, nests };
 }
+
+/** A shared or reloaded address names a sector, and the swarm's powers in it. */
+const linkedSeed = Number(new URLSearchParams(location.search).get("seed")) || 0;
+const linkedPowers = decodePowers(new URLSearchParams(location.search).get("swarm"));
 
 function setPowers(p: SwarmPowers): void {
   powers = { ...p };
@@ -89,15 +107,57 @@ function setPowers(p: SwarmPowers): void {
   for (const k of POWER_KEYS)
     for (const b of powerButtons(k))
       b.setAttribute("aria-pressed", String(Number(b.dataset.value) === p[k]));
-}
-
-/** On the start screen the sector behind it follows; a finished game stays. */
-function choosePowers(p: SwarmPowers): void {
-  setPowers(p);
-  if (!over) newGame(seed);
+  $("n-powers").textContent =
+    `${preset ? "The" : "Custom: the"} swarm spawns at ${p.growth * 100}% of your rate, flies at ${p.speed}c ` +
+    `to your ${RULES.humanSpeed}c, decides every ${p.thinkEvery} years and starts with ` +
+    `${p.nests} nest${p.nests > 1 ? "s" : ""}.`;
 }
 
 const randomSeed = () => 1 + Math.floor(Math.random() * 99999);
+
+// ------------------------------------------------------------------- menus
+
+type Page = "menu" | "new" | "help" | "end";
+const HUD = ["sector", "clock", "log", "report"];
+
+function showPage(page: Page): void {
+  for (const p of ["menu", "new", "help", "end"]) $(`page-${p}`).hidden = p !== page;
+  $("m-continue").hidden = !started || over;
+  $("m-linked").hidden = started || !linkedSeed;
+  if (page === "new") {
+    setSameSector(false);
+    $("n-sector").hidden = !started;
+    $("n-same").textContent = `Same again (${seed})`;
+    // Choices that match no difficulty should not be out of sight.
+    $<HTMLDetailsElement>("n-advanced").open = !presetOf(powers);
+  }
+  for (const id of HUD) $(id).inert = true;
+  $("overlay").classList.toggle("solid", !started);
+  $("overlay").hidden = false;
+  const el = $(`page-${page}`);
+  (el.querySelector<HTMLElement>(".primary") ?? el.querySelector<HTMLElement>("button:not([hidden])"))?.focus();
+}
+
+function closeOverlay(nextSpeed: number): void {
+  $("overlay").hidden = true;
+  for (const id of HUD) $(id).inert = false;
+  (document.activeElement as HTMLElement | null)?.blur();
+  setSpeed(nextSpeed);
+}
+
+function openMenu(): void {
+  menuSpeed = speed;
+  drag = aim = null;
+  showTip(null, 0, 0);
+  setSpeed(0);
+  showPage("menu");
+}
+
+function setSameSector(same: boolean): void {
+  sameSector = same;
+  $("n-same").setAttribute("aria-pressed", String(same));
+  $("n-random").setAttribute("aria-pressed", String(!same));
+}
 
 function setSpeed(s: number): void {
   if (s > 0) resumeSpeed = s;
@@ -117,13 +177,12 @@ function finish(won: boolean): void {
   aim = null;
   showTip(null, 0, 0);
   setSpeed(0);
-  $("o-title").textContent = won ? "The sector is quiet" : "Command has fallen";
+  $("e-title").textContent = won ? "The sector is quiet" : "Command has fallen";
   const years = Math.round(view.time);
-  $("o-text").innerHTML = won
-    ? `<p>The light of the last swarm nest going out has reached Command, ${years} years after first contact.</p>`
-    : `<p>The swarm took Command after ${years} years. Your outer systems will not hear of it for a while yet.</p>`;
-  $("o-go").textContent = "Same sector again";
-  $("overlay").hidden = false;
+  $("e-text").textContent = won
+    ? `The light of the last swarm nest going out has reached Command, ${years} years after first contact.`
+    : `The swarm took Command after ${years} years. Your outer systems will not hear of it for a while yet.`;
+  showPage("end");
 }
 
 function order(from: number, to: number): void {
@@ -423,7 +482,13 @@ $("r-clear").onclick = (e) => {
 };
 
 window.addEventListener("keydown", (e) => {
-  if (!$("overlay").hidden || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!$("overlay").hidden) {
+    if (e.key !== "Escape") return;
+    if ($("page-menu").hidden) showPage("menu");
+    else if (started && !over) closeOverlay(menuSpeed);
+    return;
+  }
   if (e.key === " ") {
     e.preventDefault();
     setSpeed(speed ? 0 : resumeSpeed);
@@ -432,25 +497,36 @@ window.addEventListener("keydown", (e) => {
     const k = SPEEDS.indexOf(speed) + (e.key === "." ? 1 : -1);
     if (k in SPEEDS) setSpeed(SPEEDS[k]);
   } else if (e.key.toLowerCase() === "o") setOngoing(!ongoing);
-  else if (e.key === "Escape") ongoing ? setOngoing(false) : select(null);
+  else if (e.key === "Escape") {
+    if (ongoing) setOngoing(false);
+    else if (selected !== null) select(null);
+    else openMenu();
+  }
 });
 
 for (const b of document.querySelectorAll<HTMLButtonElement>("[data-difficulty]"))
-  b.onclick = () => choosePowers(DIFFICULTIES[b.dataset.difficulty as Difficulty]);
+  b.onclick = () => setPowers(DIFFICULTIES[b.dataset.difficulty as Difficulty]);
 for (const k of POWER_KEYS)
   for (const b of powerButtons(k))
-    b.onclick = () => choosePowers({ ...powers, [k]: Number(b.dataset.value) });
+    b.onclick = () => setPowers({ ...powers, [k]: Number(b.dataset.value) });
 
-$("o-go").onclick = () => {
-  if (over) newGame(seed);
-  $("overlay").hidden = true;
-  setSpeed(0.5);
+$("menu").onclick = openMenu;
+$("m-continue").onclick = () => closeOverlay(menuSpeed);
+$("m-linked").onclick = () => {
+  setPowers(linkedPowers);
+  startGame(linkedSeed);
 };
-$("o-new").onclick = () => {
-  newGame(randomSeed());
-  $("overlay").hidden = true;
-  setSpeed(0.5);
+$("m-new").onclick = $("e-new").onclick = () => showPage("new");
+$("m-help").onclick = () => showPage("help");
+$("n-random").onclick = () => setSameSector(false);
+$("n-same").onclick = () => setSameSector(true);
+$("n-start").onclick = () => startGame(sameSector ? seed : randomSeed());
+$("e-again").onclick = () => {
+  setPowers(sim.powers);
+  startGame(seed);
 };
+for (const b of document.querySelectorAll<HTMLButtonElement>("[data-back]"))
+  b.onclick = () => showPage("menu");
 
 // -------------------------------------------------------------------- loop
 
@@ -484,6 +560,9 @@ function frame(now: number): void {
 
 if (AUTOPLAY) document.querySelector("#sector h1")!.append(" (bot playing)");
 setFraction(0.5);
-setPowers(decodePowers(new URLSearchParams(location.search).get("swarm")));
-newGame(Number(new URLSearchParams(location.search).get("seed")) || randomSeed());
+setPowers(linkedPowers);
+$("m-linked").textContent = `Play Sector ${linkedSeed} (${difficultyName(linkedPowers)})`;
+newGame(linkedSeed || randomSeed());
+startLogo($("logo"));
+showPage("menu");
 requestAnimationFrame(frame);

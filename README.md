@@ -49,7 +49,7 @@ exact unless the swarm does something not yet seen; the tests check both.
 `bun run balance [games] [variants,...] [bots,...]` plays many sectors in
 parallel. A variant is a difficulty with optional changes, such as
 `hard+growth=1.1+nests=2`. The difficulties are in `DIFFICULTIES` in
-`src/sim/rules.ts`; the start screen also sets each power by itself.
+`src/sim/rules.ts`; Advanced Settings on the New Game page also sets each power by itself.
 
 Wins over 60 sectors:
 
