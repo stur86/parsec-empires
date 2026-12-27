@@ -1,3 +1,4 @@
+import { HOME_NAMES, NAMES } from "./names";
 import { RULES, type Economy } from "./rules";
 
 export interface StarSystem extends Economy {
@@ -22,12 +23,6 @@ export function mulberry32(seed: number): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-
-const NAMES = (
-  "Kestrel Ansible Meridian Tarn Ostrava Halcyon Brandt Corvid Lethe Isolde Verge Pallas " +
-  "Quillon Sabine Thule Umbra Wexford Yarrow Zephyr Cinder Dunmore Erebor Farrow Gallant " +
-  "Hesper Ixion Juno Karst Lacuna Morrow Nadir Orison Perdita Rook Sorrel Tycho"
-).split(" ").filter((n) => n !== "Erebor");
 
 export const distance = (a: { x: number; y: number }, b: { x: number; y: number }): number =>
   Math.hypot(a.x - b.x, a.y - b.y);
@@ -136,7 +131,7 @@ function attempt(rng: () => number, nestCount: number): SectorMap | null {
     const capacity = 20 + size * 20;
     return {
       id,
-      name: id === 0 ? "Command" : names.splice(Math.floor(rng() * names.length), 1)[0],
+      name: id === 0 ? "" : names.splice(Math.floor(rng() * names.length), 1)[0],
       ...p,
       dist: Math.hypot(p.x, p.y),
       size,
@@ -145,6 +140,8 @@ function attempt(rng: () => number, nestCount: number): SectorMap | null {
       near: [],
     };
   });
+  const homeNames = HOME_NAMES.filter((n) => names.includes(n));
+  systems[0].name = homeNames[Math.floor(rng() * homeNames.length)];
   for (const s of systems)
     s.near = systems
       .filter((o) => o !== s && distance(o, s) <= RULES.jumpRange)

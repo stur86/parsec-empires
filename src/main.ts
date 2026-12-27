@@ -8,10 +8,13 @@ import { CommandView } from "./sim/view";
 import { Chart, FUTURE_YEARS } from "./ui/chart";
 import { startLogo } from "./ui/logo";
 import { MapRenderer, type Aim } from "./ui/map";
+import { bleep, blip, isMuted, setMuted } from "./ui/sound";
 import { factionColor, FIRST_YEAR } from "./ui/theme";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>("map");
+/** Empty for a random sector. */
+const seedInput = $<HTMLInputElement>("n-seed");
 const map = new MapRenderer(canvas);
 const systemChart = new Chart($("r-chart"), showTip);
 const sectorChart = new Chart($("sector-chart"), showTip);
@@ -35,8 +38,6 @@ let aim: Aim | null = null;
 let over = false;
 /** False while the sector is only a backdrop to the start menu. */
 let started = false;
-/** The new game page can repeat the last sector instead of a random one. */
-let sameSector = false;
 /** Speed to go back to when the menu closes. */
 let menuSpeed = 0.5;
 let pendingTime = 0;
@@ -51,7 +52,7 @@ function newGame(nextSeed: number): void {
   setOngoing(false);
   selected = view.home;
   hovered = aim = null;
-  pendingTime = 0;
+  pendingTime = heardTick = 0;
   $("difficulty").textContent = difficultyName(sim.powers);
   map.reset(RULES.sectorRadius);
   setSpeed(0);
@@ -125,8 +126,8 @@ function showPage(page: Page): void {
   $("m-continue").hidden = !started || over;
   $("m-linked").hidden = started || !linkedSeed;
   if (page === "new") {
-    setSameSector(false);
-    $("n-sector").hidden = !started;
+    seedInput.value = "";
+    $("n-same").hidden = !started && !linkedSeed;
     $("n-same").textContent = `Same again (${seed})`;
     // Choices that match no difficulty should not be out of sight.
     $<HTMLDetailsElement>("n-advanced").open = !presetOf(powers);
@@ -153,11 +154,12 @@ function openMenu(): void {
   showPage("menu");
 }
 
-function setSameSector(same: boolean): void {
-  sameSector = same;
-  $("n-same").setAttribute("aria-pressed", String(same));
-  $("n-random").setAttribute("aria-pressed", String(!same));
+function toggleSound(): void {
+  setMuted(!isMuted());
+  showSound();
 }
+
+const showSound = () => ($("m-sound").textContent = `Sound: ${isMuted() ? "Off" : "On"}`);
 
 function setSpeed(s: number): void {
   if (s > 0) resumeSpeed = s;
@@ -174,14 +176,16 @@ function setFraction(f: number): void {
 
 function finish(won: boolean): void {
   over = true;
+  bleep();
   aim = null;
   showTip(null, 0, 0);
   setSpeed(0);
   $("e-title").textContent = won ? "The sector is quiet" : "Command has fallen";
   const years = Math.round(view.time);
+  const home = view.systems[view.home].name;
   $("e-text").textContent = won
-    ? `The light of the last swarm nest going out has reached Command, ${years} years after first contact.`
-    : `The swarm took Command after ${years} years. Your outer systems will not hear of it for a while yet.`;
+    ? `The light of the last swarm nest going out has reached ${home}, ${years} years after first contact.`
+    : `The swarm took ${home}, seat of Command, after ${years} years. Your outer systems will not hear of it for a while yet.`;
   showPage("end");
 }
 
@@ -192,6 +196,7 @@ function order(from: number, to: number): void {
     const { policy: old } = view.intendedPolicy(from);
     if (old?.to !== to || old.keep !== policy.keep) view.issue(from, { kind: "standing", policy });
   } else view.send(from, to, fraction);
+  blip();
   showTip(null, 0, 0);
   refresh();
 }
@@ -244,7 +249,7 @@ function refreshReport(id: number): void {
   const owner = $("r-owner");
   owner.textContent = FACTION[seen.owner];
   owner.style.setProperty("--c", factionColor(seen.owner));
-  $("r-dist").textContent = id === view.home ? "here" : `${s.dist.toFixed(1)} LY`;
+  $("r-dist").textContent = id === view.home ? "here, seat of Command" : `${s.dist.toFixed(1)} LY`;
   $("r-light").textContent =
     id === view.home ? "live"
     : view.knownTick(id) < 0 ? "opening survey"
@@ -323,9 +328,14 @@ const relevant = (e: SimEvent) =>
   (e.kind !== "swarm-launch" || view.known(e.to!).owner === HUMAN);
 const ALERTS = new Set(["lost", "battle", "swarm-launch", "order-failed"]);
 let logKey = "";
+/** Reports that arrived up to this tick have had their sound. */
+let heardTick = 0;
 
 function refreshLog(): void {
-  const events = view.events().filter(relevant).slice(-7).reverse();
+  const reports = view.events().filter(relevant);
+  if (reports.some((e) => e.seenTick > heardTick && ALERTS.has(e.kind))) bleep();
+  heardTick = view.tick;
+  const events = reports.slice(-7).reverse();
   const key = seed + events.map((e) => `${e.kind}${e.tick}${e.at}`).join();
   if (key === logKey) return;
   logKey = key;
@@ -487,8 +497,12 @@ window.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     if ($("page-menu").hidden) showPage("menu");
     else if (started && !over) closeOverlay(menuSpeed);
+    blip();
     return;
   }
+  const key = e.key.toLowerCase();
+  if (key === "m") toggleSound();
+  if ([" ", "1", "2", "3", "4", ",", ".", "o", "m", "escape"].includes(key) && !e.repeat) blip();
   if (e.key === " ") {
     e.preventDefault();
     setSpeed(speed ? 0 : resumeSpeed);
@@ -496,7 +510,7 @@ window.addEventListener("keydown", (e) => {
   else if (e.key === "," || e.key === ".") {
     const k = SPEEDS.indexOf(speed) + (e.key === "." ? 1 : -1);
     if (k in SPEEDS) setSpeed(SPEEDS[k]);
-  } else if (e.key.toLowerCase() === "o") setOngoing(!ongoing);
+  } else if (key === "o") setOngoing(!ongoing);
   else if (e.key === "Escape") {
     if (ongoing) setOngoing(false);
     else if (selected !== null) select(null);
@@ -518,15 +532,24 @@ $("m-linked").onclick = () => {
 };
 $("m-new").onclick = $("e-new").onclick = () => showPage("new");
 $("m-help").onclick = () => showPage("help");
-$("n-random").onclick = () => setSameSector(false);
-$("n-same").onclick = () => setSameSector(true);
-$("n-start").onclick = () => startGame(sameSector ? seed : randomSeed());
+$("m-sound").onclick = toggleSound;
+$("n-same").onclick = () => (seedInput.value = String(seed));
+seedInput.oninput = () => (seedInput.value = seedInput.value.replace(/\D/g, ""));
+seedInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") $("n-start").click();
+});
+$("n-start").onclick = () => startGame(Number(seedInput.value) || randomSeed());
 $("e-again").onclick = () => {
   setPowers(sim.powers);
   startGame(seed);
 };
 for (const b of document.querySelectorAll<HTMLButtonElement>("[data-back]"))
   b.onclick = () => showPage("menu");
+
+// Last to run, so that the button which turns sound on is heard, and off is not.
+document.addEventListener("click", (e) => {
+  if ((e.target as Element).closest("button, summary")) blip();
+});
 
 // -------------------------------------------------------------------- loop
 
@@ -563,6 +586,7 @@ setFraction(0.5);
 setPowers(linkedPowers);
 $("m-linked").textContent = `Play Sector ${linkedSeed} (${difficultyName(linkedPowers)})`;
 newGame(linkedSeed || randomSeed());
+showSound();
 startLogo($("logo"));
 showPage("menu");
 requestAnimationFrame(frame);

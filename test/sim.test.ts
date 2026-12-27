@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { strategist } from "../src/sim/bots";
 import { distance, generateMap, routes, wellConnected } from "../src/sim/map";
+import { HOME_NAMES, NAMES } from "../src/sim/names";
 import { advance, DIFFICULTIES, DT, HUMAN, lightTicks, NEUTRAL, RULES, settle, SWARM, type Garrison } from "../src/sim/rules";
 import { Sim } from "../src/sim/sim";
 import { CommandView } from "../src/sim/view";
@@ -21,7 +22,13 @@ describe("map", () => {
         if (i) expect(r / m.systems[i].dist).toBeLessThanOrEqual(RULES.layout.detourFromCommand);
       });
       expect(new Set(m.systems.map((s) => s.name)).size).toBe(RULES.systems);
+      expect(HOME_NAMES).toContain(m.systems[0].name);
     }
+  });
+
+  test("has no repeated or overlong names to draw from", () => {
+    expect(new Set(NAMES).size).toBe(NAMES.length);
+    for (const n of NAMES) expect(n).toMatch(/^\S.{2,13}$/);
   });
 });
 

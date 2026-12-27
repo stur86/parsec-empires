@@ -103,6 +103,12 @@ button[aria-pressed="true"] { background: #dfe7f2; color: #070b12; border-color:
 #n-advanced { border-top: 1px solid var(--line); padding-top: 10px; }
 #n-advanced summary { cursor: pointer; color: var(--dim); width: max-content; }
 #n-advanced summary:hover, #n-advanced[open] summary { color: var(--ink); }
+#n-seed {
+  font: inherit; width: 11ch; padding: 4px 8px; color: var(--ink); text-align: right;
+  background: transparent; border: 1px solid var(--line);
+}
+#n-seed:focus-visible { outline: 2px solid var(--human); outline-offset: 1px; }
+#n-seed::placeholder { color: var(--dim); opacity: 1; }
 #n-advanced .seg { margin-top: 6px; flex-wrap: wrap; }
 .keys { color: var(--dim); }
 kbd { font: inherit; color: var(--ink); border: 1px solid var(--line); padding: 0 5px; }

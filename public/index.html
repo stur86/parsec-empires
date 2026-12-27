@@ -74,6 +74,7 @@
       <button id="m-linked"></button>
       <button id="m-new">New Game</button>
       <button id="m-help">How To Play</button>
+      <button id="m-sound"></button>
     </nav>
   </main>
 
@@ -115,10 +116,10 @@
         <button data-power="nests" data-value="2">2</button>
         <button data-power="nests" data-value="3">3</button>
       </div>
-      <div class="seg" id="n-sector" role="group" aria-label="Sector">
-        <span>Sector</span>
-        <button id="n-random">Random</button>
+      <div class="seg">
+        <span><label for="n-seed">Sector seed</label></span>
         <button id="n-same"></button>
+        <input id="n-seed" inputmode="numeric" maxlength="9" placeholder="random" autocomplete="off">
       </div>
     </details>
     <div class="actions">
@@ -129,7 +130,7 @@
 
   <section class="page box card" id="page-help" aria-labelledby="help-title" hidden>
     <h1 id="help-title">How To Play</h1>
-    <p>You sit at Command. Everything you see of another system is as old as its
+    <p>You command from the star marked with a square. Everything you see of another system is as old as its
     distance in light years, and every order takes as long to get there.</p>
     <ul>
       <li><b>Drag</b> from one of your systems to a neighbour to send ships, or select it
@@ -142,10 +143,10 @@
       that looks weaker than itself.</li>
       <li>Bright lines are what you know. Faint ones are a guess.</li>
     </ul>
-    <p>Destroy every swarm nest. Do not lose Command.</p>
+    <p>Destroy every swarm nest. Do not lose your own star.</p>
     <p class="keys"><kbd>Space</kbd> pause <kbd>1</kbd>–<kbd>4</kbd> share to send
     <kbd>O</kbd> ongoing orders <kbd>,</kbd> <kbd>.</kbd> speed <kbd>wheel</kbd> zoom <kbd>drag</kbd> pan
-    <kbd>Esc</kbd> deselect, then menu</p>
+    <kbd>M</kbd> sound <kbd>Esc</kbd> deselect, then menu</p>
     <div class="actions"><button data-back>Back</button></div>
   </section>
 

@@ -1,7 +1,7 @@
 # Parsec Empires
 
 A minimalist space strategy game in which light speed limits what you know and
-how fast you can act. You sit at Command. A system 6 light years away is seen
+how fast you can act. You command from a single star. A system 6 light years away is seen
 as it was 6 years ago, and an order sent there arrives 6 years from now.
 
 ## Run
@@ -15,6 +15,7 @@ bun run typecheck
 ```
 
 `?seed=7&swarm=hard` in the address picks a sector and a difficulty. Adding `&auto` lets a bot play it.
+The seed can also be typed under New Game, Advanced Settings.
 
 ## Rules
 
@@ -27,7 +28,7 @@ bun run typecheck
   has gathered. It travels at light speed too, and lapses if the system falls.
 - Each nest acts alone on what it can see from where it is: settle an empty neighbour, else strike a human system that looks
   weaker, else, when full, drift to another nest.
-- You win when the light of the last nest's end reaches you. You lose with Command.
+- You win when the light of the last nest's end reaches you. You lose if your home star falls.
 
 ## Code
 
