@@ -8,7 +8,8 @@ import { CommandView } from "./sim/view";
 import { Chart, FUTURE_YEARS } from "./ui/chart";
 import { startLogo } from "./ui/logo";
 import { MapRenderer, type Aim } from "./ui/map";
-import { bleep, blip, isMuted, setMuted } from "./ui/sound";
+import { splash } from "./ui/splash";
+import { bleep, blip, isMuted, setMusic, setMuted } from "./ui/sound";
 import { factionColor, FIRST_YEAR } from "./ui/theme";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -135,16 +136,25 @@ function showPage(page: Page): void {
   for (const id of HUD) $(id).inert = true;
   $("overlay").classList.toggle("solid", !started);
   $("overlay").hidden = false;
+  updateMusic();
   const el = $(`page-${page}`);
   (el.querySelector<HTMLElement>(".primary") ?? el.querySelector<HTMLElement>("button:not([hidden])"))?.focus();
 }
 
 function closeOverlay(nextSpeed: number): void {
   $("overlay").hidden = true;
+  updateMusic();
   for (const id of HUD) $(id).inert = false;
   (document.activeElement as HTMLElement | null)?.blur();
   setSpeed(nextSpeed);
 }
+
+/**
+ * The menu's music is for when no game is going on: a pause or the menu during one keeps the game's.
+ * There is none in a tab that is out of sight, where the game stands still.
+ */
+const updateMusic = () => setMusic(document.hidden ? null : started && !over ? "game" : "menu");
+document.addEventListener("visibilitychange", updateMusic);
 
 function openMenu(): void {
   menuSpeed = speed;
@@ -588,5 +598,10 @@ $("m-linked").textContent = `Play Sector ${linkedSeed} (${difficultyName(linkedP
 newGame(linkedSeed || randomSeed());
 showSound();
 startLogo($("logo"));
+$("overlay").inert = true;
 showPage("menu");
+void splash($("splash")).then(() => {
+  $("overlay").inert = false;
+  showPage("menu"); // Again, as nothing inert can take the focus.
+});
 requestAnimationFrame(frame);

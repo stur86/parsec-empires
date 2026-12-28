@@ -39,7 +39,11 @@ The seed can also be typed under New Game, Advanced Settings.
 | `src/sim/swarm.ts` | The enemy |
 | `src/sim/view.ts` | `CommandView`: the truth cut at the past light cone, and projections |
 | `src/sim/bots.ts` | Stand-in players for balancing |
-| `src/ui/`, `src/main.ts` | Map, charts, panels, input |
+| `src/ui/`, `src/main.ts` | Map, charts, panels, sound, input |
+| `music/light-lag.json`, `music/old-light.json` | The game's and the menu's music, as Simple Studio songs |
+| `art/` | The studio's logo as designed; `public/lightcone.svg` is the version that draws itself |
+| `public/menu.mp3` | The menu's music as audio |
+| `public/music.mp3` | The game's music as audio, with half a second of the loop's other end on both sides (see `src/ui/sound.ts`) |
 
 The interface and the bots reach the simulation's state only through `CommandView`.
 Projections run the same rules forward from known information, so they are
