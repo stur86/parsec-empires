@@ -42,6 +42,7 @@ The seed can also be typed under New Game, Advanced Settings.
 | `src/ui/`, `src/main.ts` | Map, charts, panels, sound, input |
 | `music/light-lag.json`, `music/old-light.json` | The game's and the menu's music, as Simple Studio songs |
 | `art/` | The studio's logo as designed; `public/lightcone.svg` is the version that draws itself |
+| `public/intro-1.svg` to `intro-6.svg` | The intro's pictures; its text is in `src/ui/splash.ts` |
 | `public/menu.mp3` | The menu's music as audio |
 | `public/music.mp3` | The game's music as audio, with half a second of the loop's other end on both sides (see `src/ui/sound.ts`) |
 
