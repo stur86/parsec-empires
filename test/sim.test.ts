@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { strategist } from "../src/sim/bots";
+import { router, strategist } from "../src/sim/bots";
 import { distance, generateMap, routes, wellConnected } from "../src/sim/map";
 import { HOME_NAMES, NAMES } from "../src/sim/names";
 import { advance, DIFFICULTIES, DT, HUMAN, lightTicks, NEUTRAL, RULES, settle, SWARM, type Garrison } from "../src/sim/rules";
@@ -99,7 +99,7 @@ describe("light speed", () => {
     expect(sim.fleets).toHaveLength(1);
   });
 
-  test("orders beyond jump range are refused", () => {
+  test("a direct order beyond jump range is refused", () => {
     const sim = new Sim(5);
     const far = sim.systems.find((s) => distance(s, sim.systems[0]) > RULES.jumpRange)!;
     expect(sim.issue(0, { kind: "send", to: far.id, fraction: 0.5 })).toBeNull();
@@ -175,6 +175,80 @@ describe("standing orders", () => {
   });
 });
 
+describe("routes", () => {
+  /** A system several jumps from home, and the trip there. */
+  const setup = () => {
+    const sim = new Sim(5);
+    sim.swarmActive = false;
+    const view = new CommandView(sim);
+    const trips = sim.systems.slice(1).map((s) => view.route(0, s.id));
+    const trip = trips.reduce((a, b) => (b.via!.length > a.via!.length ? b : a));
+    return { sim, view, trip };
+  };
+
+  test("take the shortest way", () => {
+    const { sim, view } = setup();
+    const shortest = routes(sim.systems);
+    for (const from of sim.systems)
+      for (const goal of sim.systems) {
+        if (from === goal) continue;
+        const { via, to } = view.route(from.id, goal.id);
+        let at = from;
+        let length = 0;
+        for (const id of [...via!, to]) {
+          expect(at.near).toContain(id);
+          length += distance(at, sim.systems[id]);
+          at = sim.systems[id];
+        }
+        expect(length).toBeCloseTo(shortest[from.id][goal.id], 6);
+      }
+  });
+
+  test("bring all ships to the end without settling the stops", () => {
+    const { sim, view, trip } = setup();
+    expect(trip.via!.length).toBeGreaterThan(1);
+    sim.issue(0, { kind: "send", ...trip, fraction: 0.5 });
+    const { arriveTick } = view.schedule(0, trip);
+    while (sim.tick < arriveTick - 1) sim.step();
+    expect(sim.state[trip.to].owner).toBe(NEUTRAL);
+    sim.step();
+    expect(sim.state[trip.to]).toEqual({ owner: HUMAN, human: 25, swarm: 0 });
+    for (const stop of trip.via!) expect(sim.state[stop].owner).toBe(NEUTRAL);
+  });
+
+  test("leave a garrison on the way as it was", () => {
+    const { sim, trip } = setup();
+    const stop = trip.via![0];
+    sim.state[stop] = { owner: HUMAN, human: sim.systems[stop].capacity, swarm: 0 };
+    sim.issue(0, { kind: "send", ...trip, fraction: 0.5 });
+    run(sim, 60);
+    expect(Math.min(...sim.history[stop].human.slice(1))).toBe(sim.systems[stop].capacity);
+    expect(Math.max(...sim.history[stop].human.slice(1))).toBe(sim.systems[stop].capacity);
+  });
+
+  test("end at a battle, for good", () => {
+    const { sim, trip } = setup();
+    const stop = trip.via![0];
+    sim.issue(0, { kind: "send", ...trip, fraction: 0.5 });
+    sim.step();
+    while (sim.fleets[0].arriveTick > sim.tick + 1) sim.step();
+    sim.state[stop] = { owner: HUMAN, human: 10, swarm: 12 };
+    run(sim, 60);
+    expect(sim.events.some((e) => e.kind === "halted" && e.at === stop && e.ships === 25)).toBe(true);
+    expect(sim.state[stop].owner).toBe(HUMAN);
+    expect(sim.fleets).toHaveLength(0);
+    expect(sim.state[trip.to].owner).toBe(NEUTRAL);
+  });
+
+  test("work for standing orders", () => {
+    const { sim, trip } = setup();
+    expect(sim.issue(0, { kind: "standing", policy: { ...trip, keep: 0.5 } })).not.toBeNull();
+    run(sim, 60);
+    expect(sim.state[trip.to].human).toBeGreaterThan(20);
+    for (const stop of trip.via!) expect(sim.state[stop].owner).toBe(NEUTRAL);
+  });
+});
+
 describe("difficulty", () => {
   test("changes the swarm but not the sector", () => {
     const easy = new Sim(9, DIFFICULTIES.easy);
@@ -213,16 +287,18 @@ describe("chart scale", () => {
 });
 
 describe("projection", () => {
-  test("is exact when the enemy does nothing unexpected", () => {
+  test.each([["direct", strategist], ["routed", router]])("is exact when the enemy does nothing unexpected, %s", (_, bot) => {
     const sim = new Sim(11, { growth: 1.25, speed: 0.5, thinkEvery: 3, nests: 2 });
     sim.swarmActive = false;
     const view = new CommandView(sim);
     for (let y = 0; y < 60; y++) {
       run(sim, 1);
-      strategist(view);
+      bot(view);
       // A changing mix of standing orders, some still on their way at the end.
       const s = sim.systems[(y * 5) % sim.systems.length];
-      const policy = y % 4 ? { to: s.near[y % s.near.length], keep: (y % 3) / 4 } : null;
+      const far = (s.id + 7) % sim.systems.length;
+      const trip = bot === router ? view.route(s.id, far) : { to: s.near[y % s.near.length] };
+      const policy = y % 4 ? { ...trip, keep: (y % 3) / 4 } : null;
       if (view.known(s.id).owner === HUMAN) view.issue(s.id, { kind: "standing", policy });
     }
     expect(sim.events.some((e) => e.kind === "relay")).toBe(true);

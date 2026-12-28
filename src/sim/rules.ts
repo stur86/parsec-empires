@@ -107,9 +107,37 @@ export function settle(g: Garrison): void {
 export const detachment = (ships: number, fraction: number): number =>
   Math.floor(ships * fraction + 1e-9);
 
-/** Standing order of a system: pass everything above `keep` on to `to`. */
-export interface Policy {
+/** Where to send ships: `to`, stopping over at each system in `via`. */
+export interface Trip {
   to: number;
+  via?: number[];
+}
+
+export const legs = (trip: Trip): number[] => [...(trip.via ?? []), trip.to];
+
+/** Whether human ships can fly on from a system. */
+export const passable = (g: Garrison): boolean => g.swarm <= 0 && g.owner !== SWARM;
+
+/**
+ * Lands the fleets that reach a system in the same tick. Returns those that fly on: they leave the
+ * garrison and the ownership as they are. If the swarm is there, all stay and fight.
+ */
+export function land<F extends { side: Side; ships: number; onward: number[] }>(
+  g: Garrison, fleets: F[],
+): F[] {
+  for (const f of fleets) if (f.side === SWARM) g.swarm += f.ships;
+  const open = passable(g);
+  const onward: F[] = [];
+  for (const f of fleets) {
+    if (f.side !== HUMAN) continue;
+    if (open && f.onward.length) onward.push(f);
+    else g.human += f.ships;
+  }
+  return onward;
+}
+
+/** Standing order of a system: pass everything above `keep` on. */
+export interface Policy extends Trip {
   /** Share of capacity that stays behind. */
   keep: number;
 }

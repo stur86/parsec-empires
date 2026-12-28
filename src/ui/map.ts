@@ -1,4 +1,4 @@
-import { DT, HUMAN, NEUTRAL, SWARM, type Side } from "../sim/rules";
+import { DT, HUMAN, legs, NEUTRAL, SWARM, type Side, type Trip } from "../sim/rules";
 import type { ObservedFleet, Projection, CommandView } from "../sim/view";
 import { COLORS, factionColor, fit, FONT } from "./theme";
 
@@ -7,11 +7,17 @@ const TILT = 0.62;
 /** Direction from Command along which the rings are labelled. */
 const BEARING = -0.3;
 
+interface Place {
+  x: number;
+  y: number;
+}
+
 export interface Aim {
   from: number;
   x: number;
   y: number;
-  target: number | null;
+  /** Null while not over a system that ships can be sent to. */
+  trip: Trip | null;
 }
 
 export interface Scene {
@@ -22,6 +28,8 @@ export interface Scene {
   selected: number | null;
   hovered: number | null;
   aim: Aim | null;
+  /** The trip that a right-click would order. */
+  preview: { from: number; trip: Trip } | null;
 }
 
 export class MapRenderer {
@@ -97,6 +105,7 @@ export class MapRenderer {
     this.fleets(ctx, scene);
     for (const s of scene.view.systems) this.system(ctx, scene, s.id);
     if (scene.aim) this.aimLine(ctx, scene, scene.aim);
+    else if (scene.preview) this.tripLine(ctx, scene, scene.preview.from, scene.preview.trip, 1);
   }
 
   private track(view: CommandView): void {
@@ -145,25 +154,32 @@ export class MapRenderer {
     for (const a of view.systems) {
       const { policy, confirmed } = view.intendedPolicy(a.id);
       if (!policy) continue;
-      const b = view.systems[policy.to];
-      const [ax, ay] = this.toScreen(a.x, a.y);
-      const [bx, by] = this.toScreen(b.x, b.y);
-      const length = Math.hypot(bx - ax, by - ay);
-      ctx.save();
-      ctx.translate(ax, ay);
-      ctx.rotate(Math.atan2(by - ay, bx - ax));
-      ctx.strokeStyle = COLORS.human;
-      ctx.globalAlpha = confirmed ? 0.7 : 0.3;
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      for (let d = 14; d < length - 8; d += 12) {
-        ctx.moveTo(d - 3, -3);
-        ctx.lineTo(d, 0);
-        ctx.lineTo(d - 3, 3);
+      let from = a;
+      for (const id of legs(policy)) {
+        this.chevrons(ctx, from, view.systems[id], confirmed ? 0.7 : 0.3);
+        from = view.systems[id];
       }
-      ctx.stroke();
-      ctx.restore();
     }
+  }
+
+  private chevrons(ctx: CanvasRenderingContext2D, a: Place, b: Place, alpha: number): void {
+    const [ax, ay] = this.toScreen(a.x, a.y);
+    const [bx, by] = this.toScreen(b.x, b.y);
+    const length = Math.hypot(bx - ax, by - ay);
+    ctx.save();
+    ctx.translate(ax, ay);
+    ctx.rotate(Math.atan2(by - ay, bx - ax));
+    ctx.strokeStyle = COLORS.human;
+    ctx.globalAlpha = alpha;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    for (let d = 14; d < length - 8; d += 12) {
+      ctx.moveTo(d - 3, -3);
+      ctx.lineTo(d, 0);
+      ctx.lineTo(d - 3, 3);
+    }
+    ctx.stroke();
+    ctx.restore();
   }
 
   /** Orders on their way out, and news of them on its way back. */
@@ -221,6 +237,7 @@ export class MapRenderer {
         ctx.beginPath();
         ctx.moveTo(x, y);
         ctx.lineTo(bx, by);
+        for (const id of f.onward) ctx.lineTo(...this.toScreen(view.systems[id].x, view.systems[id].y));
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.globalAlpha = 1;
@@ -376,22 +393,30 @@ export class MapRenderer {
     if (count) this.label(ctx, count, x, below, COLORS.ink, 12);
   }
 
-  private aimLine(ctx: CanvasRenderingContext2D, { view }: Scene, aim: Aim): void {
-    const a = view.systems[aim.from];
-    const [x0, y0] = this.toScreen(a.x, a.y);
-    const t = aim.target === null ? null : view.systems[aim.target];
-    const [x1, y1] = t ? this.toScreen(t.x, t.y) : [aim.x, aim.y];
-    ctx.strokeStyle = t ? COLORS.human : COLORS.dim;
-    ctx.lineWidth = t ? 2 : 1;
+  private aimLine(ctx: CanvasRenderingContext2D, scene: Scene, aim: Aim): void {
+    if (aim.trip) return this.tripLine(ctx, scene, aim.from, aim.trip, 2);
+    const a = scene.view.systems[aim.from];
+    ctx.strokeStyle = COLORS.dim;
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(x0, y0);
-    ctx.lineTo(x1, y1);
+    ctx.moveTo(...this.toScreen(a.x, a.y));
+    ctx.lineTo(aim.x, aim.y);
     ctx.stroke();
   }
 
-  private segment(
-    ctx: CanvasRenderingContext2D, a: { x: number; y: number }, b: { x: number; y: number },
+  private tripLine(
+    ctx: CanvasRenderingContext2D, { view }: Scene, from: number, trip: Trip, width: number,
   ): void {
+    ctx.strokeStyle = COLORS.human;
+    ctx.lineWidth = width;
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    for (const id of [from, ...legs(trip)])
+      ctx.lineTo(...this.toScreen(view.systems[id].x, view.systems[id].y));
+    ctx.stroke();
+  }
+
+  private segment(ctx: CanvasRenderingContext2D, a: Place, b: Place): void {
     ctx.beginPath();
     ctx.moveTo(...this.toScreen(a.x, a.y));
     ctx.lineTo(...this.toScreen(b.x, b.y));

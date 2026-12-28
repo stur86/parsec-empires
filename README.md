@@ -21,8 +21,10 @@ The seed can also be set under New Game, Advanced Settings.
 - Systems spawn ships at a fixed rate up to capacity. Empty ones go to whoever arrives.
 - Fleets jump up to 5 LY: human ones at 0.6c, swarm ones slower.
 - In battle, each side loses ships in proportion to the other's numbers. The survivor takes the system.
+- Orders can name any system. Ships take the shortest route, passing through friendly and empty systems
+  without changing them. If the swarm is at a stop, they stay and fight, and the rest of the trip is cancelled.
 - An instant order sends a share of the ships once.
-- A standing order sends everything above a reserve to a neighbour, in groups (sending 25% keeps
+- A standing order sends everything above a reserve to another system, in groups (sending 25% keeps
   75% of capacity in reserve). It ends if the system falls.
 - Each nest acts alone on what it can see. In order of preference it settles an empty neighbour, attacks
   a human system that looks weaker or, when full, sends ships to another nest.

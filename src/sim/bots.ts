@@ -3,7 +3,7 @@
  * the same light delay as a person does.
  */
 import { distance } from "./map";
-import { DT, HUMAN, NEUTRAL, SWARM } from "./rules";
+import { DT, HUMAN, NEUTRAL, SWARM, type Trip } from "./rules";
 import type { CommandView } from "./view";
 
 export type Bot = (view: CommandView) => void;
@@ -28,8 +28,8 @@ export const naive: Bot = (v) => {
   }
 };
 
-/** Plans on projections: rescues, concentrates, and moves reserves forward. */
-export const strategist: Bot = (v) => {
+/** Plans on projections: rescues, concentrates, and moves reserves forward, with or without routes. */
+const plan = (routes: boolean): Bot => (v) => {
   const p = v.project(45);
   const pendingFrom = new Set(v.pendingOrders().map((o) => o.from));
   const inbound = (to: number) =>
@@ -96,12 +96,23 @@ export const strategist: Bot = (v) => {
   const toFront = (i: number) => Math.min(...front.map((f) => distance(f, v.systems[i])));
   for (const s of ready) {
     if (used.has(s.id) || front.includes(s) || strength(s.id) < s.capacity * 0.9) continue;
+    if (routes) {
+      const trips = front.map((f) => v.route(s.id, f.id));
+      const arrival = (t: Trip) => v.schedule(s.id, t).arriveTick;
+      const trip = trips.reduce((a, b) => (arrival(b) < arrival(a) ? b : a));
+      used.add(s.id);
+      v.send(s.id, trip, 0.6);
+      continue;
+    }
     const next = s.near
       .filter((n) => v.known(n).owner === HUMAN)
       .sort((a, b) => toFront(a) - toFront(b))[0];
     if (next !== undefined && toFront(next) < toFront(s.id)) send(s.id, next, 0.6);
   }
 };
+
+export const strategist = plan(false);
+export const router = plan(true);
 
 /** The same plans from someone who only looks in every few years. */
 export const casual: Bot = (v) => {

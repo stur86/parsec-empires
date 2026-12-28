@@ -1,8 +1,8 @@
 import { distance, generateMap, mulberry32, type StarSystem } from "./map";
 import {
-  advance, detachment, DIFFICULTIES, DT, HUMAN, lightTicks, NEUTRAL, RULES, settle, surplus, SWARM,
+  advance, detachment, DIFFICULTIES, DT, HUMAN, land, legs, lightTicks, NEUTRAL, RULES, settle, surplus, SWARM,
   travelTicks, type Garrison, type Owner, type Policy, type Side,
-  type SwarmPowers,
+  type SwarmPowers, type Trip,
 } from "./rules";
 import { swarmThink } from "./swarm";
 
@@ -14,11 +14,13 @@ export interface Fleet {
   ships: number;
   departTick: number;
   arriveTick: number;
+  /** Stops still to make after `to`. */
+  onward: number[];
 }
 
 /** Send ships once, or replace the standing order (null: just accumulate). */
 export type Task =
-  | { kind: "send"; to: number; fraction: number }
+  | ({ kind: "send"; fraction: number } & Trip)
   | { kind: "standing"; policy: Policy | null };
 
 export interface Order {
@@ -32,7 +34,7 @@ export interface Order {
 
 export type EventKind =
   | "colonised" | "captured" | "lost" | "swarm-spread" | "battle" | "held" | "launch"
-  | "swarm-launch" | "order-failed" | "relay" | "standing";
+  | "swarm-launch" | "halted" | "order-failed" | "relay" | "standing";
 
 /** Something that happened at a place and time. Command sees it later. */
 export interface SimEvent {
@@ -95,8 +97,8 @@ export class Sim {
 
   /** Sends an order from Command. It cannot be recalled. */
   issue(from: number, task: Task): Order | null {
-    const to = task.kind === "send" ? task.to : task.policy?.to;
-    if (to !== undefined && !this.systems[from].near.includes(to)) return null;
+    const trip = task.kind === "send" ? task : task.policy;
+    if (trip && !this.connected(from, legs(trip))) return null;
     if (task.kind === "send" && !(task.fraction > 0 && task.fraction <= 1)) return null;
     if (task.kind === "standing" && task.policy && !(task.policy.keep >= 0 && task.policy.keep < 1))
       return null;
@@ -109,23 +111,29 @@ export class Sim {
     return order;
   }
 
-  launch(side: Side, from: number, to: number, fraction: number): Fleet | null {
+  private connected(from: number, stops: number[]): boolean {
+    return stops.every((to, k) => this.systems[k ? stops[k - 1] : from].near.includes(to));
+  }
+
+  launch(side: Side, from: number, trip: Trip | number, fraction: number): Fleet | null {
     const g = this.state[from];
     const key = side === HUMAN ? "human" : "swarm";
     const ships = detachment(g[key], fraction);
     if (ships < 1) return null;
-    return this.depart(side, from, to, ships, side === HUMAN ? "launch" : "swarm-launch");
+    g[key] -= ships;
+    const stops = typeof trip === "number" ? [trip] : legs(trip);
+    return this.depart(side, from, stops, ships, side === HUMAN ? "launch" : "swarm-launch");
   }
 
-  private depart(side: Side, from: number, to: number, ships: number, kind: EventKind): Fleet {
-    this.state[from][side === HUMAN ? "human" : "swarm"] -= ships;
+  private depart(side: Side, from: number, stops: number[], ships: number, kind: EventKind): Fleet {
+    const [to, ...onward] = stops;
     const fleet: Fleet = {
-      id: this.nextId++, side, from, to, ships, departTick: this.tick,
+      id: this.nextId++, side, from, to, onward, ships, departTick: this.tick,
       arriveTick: this.tick + travelTicks(distance(this.systems[from], this.systems[to]),
         side === HUMAN ? RULES.humanSpeed : this.powers.speed),
     };
     this.fleets.push(fleet);
-    this.emit(kind, from, to, ships);
+    this.emit(kind, from, stops[stops.length - 1], ships);
     return fleet;
   }
 
@@ -136,8 +144,11 @@ export class Sim {
       const owner = g.owner;
       const wasBattle = g.human > 0 && g.swarm > 0;
       advance(g, this.systems[i], this.powers);
-      for (const f of arrivals)
-        if (f.to === i) g[f.side === HUMAN ? "human" : "swarm"] += f.ships;
+      const landing = arrivals.filter((f) => f.to === i);
+      const onward = land(g, landing);
+      for (const f of landing)
+        if (onward.includes(f)) this.depart(HUMAN, i, f.onward, f.ships, "relay");
+        else if (f.onward.length) this.emit("halted", i, f.onward[f.onward.length - 1], f.ships);
       settle(g);
       if (g.owner !== HUMAN) this.policies[i] = null;
       this.report(i, owner, wasBattle);
@@ -153,11 +164,13 @@ export class Sim {
         this.policies[o.from] = o.task.policy;
         this.emit("standing", o.from, o.task.policy?.to);
       } else if (!ours || o.task.kind !== "send" ||
-        !this.launch(HUMAN, o.from, o.task.to, o.task.fraction)) this.emit("order-failed", o.from);
+        !this.launch(HUMAN, o.from, o.task, o.task.fraction)) this.emit("order-failed", o.from);
     }
     this.policies.forEach((policy, i) => {
       const ships = surplus(this.state[i], this.systems[i], policy);
-      if (ships) this.depart(HUMAN, i, policy!.to, ships, "relay");
+      if (!ships) return;
+      this.state[i].human -= ships;
+      this.depart(HUMAN, i, legs(policy!), ships, "relay");
     });
     if (this.swarmActive) swarmThink(this);
     this.record();

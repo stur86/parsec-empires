@@ -1,7 +1,7 @@
-import { distance, type StarSystem } from "./map";
+import { distance, routes, type StarSystem } from "./map";
 import {
-  advance, detachment, DT, HUMAN, lightTicks, RULES, settle, surplus, SWARM, travelTicks,
-  type Garrison, type Policy, type Side,
+  advance, detachment, DT, HUMAN, land, legs, lightTicks, RULES, settle, surplus, SWARM,
+  travelTicks, type Garrison, type Policy, type Side, type Trip,
 } from "./rules";
 import type { Fleet, History, Order, Sim, SimEvent, Task } from "./sim";
 
@@ -31,10 +31,13 @@ export class CommandView {
   private cache: { key: string; value: Projection } | null = null;
   private delay: number[];
   private maxDelay: number;
+  /** Length of the shortest route between every two systems. */
+  private lengths: number[][];
 
   constructor(private readonly sim: Sim) {
     this.delay = sim.systems.map((s) => lightTicks(s.dist));
     this.maxDelay = Math.max(...this.delay);
+    this.lengths = routes(sim.systems);
   }
 
   get tick(): number {
@@ -172,11 +175,11 @@ export class CommandView {
     };
     fleets.forEach(expect);
     let guessId = 0;
-    const depart = (from: number, to: number, ships: number, t: number) => {
-      state[from].human -= ships;
+    const depart = (from: number, stops: number[], ships: number, t: number) => {
+      const [to, ...onward] = stops;
       const f = {
-        id: --guessId, side: HUMAN as Side, from, to, ships, departTick: t,
-        arriveTick: t + travelTicks(distance(this.systems[from], this.systems[to]), RULES.humanSpeed),
+        id: --guessId, side: HUMAN as Side, from, to, onward, ships, departTick: t,
+        arriveTick: t + this.legTicks(from, to),
         observed: false,
       };
       fleets.push(f);
@@ -191,8 +194,7 @@ export class CommandView {
         const g = state[i];
         advance(g, this.systems[i], this.sim.powers);
         if (landing)
-          for (const f of landing)
-            if (f.to === i) g[f.side === HUMAN ? "human" : "swarm"] += f.ships;
+          for (const f of land(g, landing.filter((f) => f.to === i))) depart(i, f.onward, f.ships, t);
         settle(g);
         if (g.owner !== HUMAN) policies[i] = null;
       }
@@ -205,12 +207,16 @@ export class CommandView {
           continue;
         }
         const ships = detachment(g.human, o.task.fraction);
-        if (ships >= 1) depart(o.from, o.task.to, ships, t);
+        if (ships < 1) continue;
+        g.human -= ships;
+        depart(o.from, legs(o.task), ships, t);
       }
       for (let i = 0; i < n; i++) {
         if (t <= start[i]) continue;
         const ships = surplus(state[i], this.systems[i], policies[i]);
-        if (ships) depart(i, policies[i]!.to, ships, t);
+        if (!ships) continue;
+        state[i].human -= ships;
+        depart(i, legs(policies[i]!), ships, t);
       }
       for (let i = 0; i < n; i++) {
         if (t <= start[i]) continue;
@@ -261,24 +267,47 @@ export class CommandView {
     return this.expected(p, i, this.sim.tick + this.delay[i]).owner === HUMAN;
   }
 
-  send(from: number, to: number, fraction: number): Order | null {
-    return this.issue(from, { kind: "send", to, fraction });
+  /** The shortest trip between two systems. */
+  route(from: number, to: number): Trip {
+    const via: number[] = [];
+    const length = (at: number, next: number) =>
+      distance(this.systems[at], this.systems[next]) + this.lengths[next][to];
+    let at = from;
+    while (at !== to) {
+      at = this.systems[at].near.reduce((a, b) => (length(at, b) < length(at, a) ? b : a));
+      if (at !== to) via.push(at);
+    }
+    return { to, via };
+  }
+
+  private legTicks(from: number, to: number): number {
+    return travelTicks(distance(this.systems[from], this.systems[to]), RULES.humanSpeed);
+  }
+
+  send(from: number, trip: Trip | number, fraction: number): Order | null {
+    return this.issue(from, { kind: "send", ...(typeof trip === "number" ? { to: trip } : trip), fraction });
   }
 
   issue(from: number, task: Task): Order | null {
     return this.sim.issue(from, task);
   }
 
-  /** Timeline of an order sent now, in years from now. */
-  schedule(from: number, to: number) {
+  /** Timeline of an order sent now, in years from now. `stops` has the arrival at each system. */
+  schedule(from: number, trip: Trip | number) {
     const exec = Math.max(1, this.delay[from]);
-    const arrive =
-      exec + travelTicks(distance(this.systems[from], this.systems[to]), RULES.humanSpeed);
+    let at = from;
+    let arrive = exec;
+    const stops = (typeof trip === "number" ? [trip] : legs(trip)).map((id) => {
+      arrive += this.legTicks(at, id);
+      at = id;
+      return { id, tick: this.sim.tick + arrive };
+    });
     return {
       exec: exec * DT,
       arrive: arrive * DT,
-      confirm: (arrive + this.delay[to]) * DT,
+      confirm: (arrive + this.delay[at]) * DT,
       arriveTick: this.sim.tick + arrive,
+      stops,
     };
   }
 }

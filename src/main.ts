@@ -1,7 +1,7 @@
 import { strategist } from "./sim/bots";
 import {
-  DIFFICULTIES, DT, HUMAN, NEUTRAL, RULES, SWARM,
-  type Difficulty, type Garrison, type Policy, type SwarmPowers,
+  DIFFICULTIES, DT, HUMAN, NEUTRAL, passable, RULES, SWARM,
+  type Difficulty, type Garrison, type Policy, type SwarmPowers, type Trip,
 } from "./sim/rules";
 import { Sim, type SimEvent, type Task } from "./sim/sim";
 import { CommandView } from "./sim/view";
@@ -38,6 +38,8 @@ let orderType: OrderType = "instant";
 let selected: number | null = null;
 let hovered: number | null = null;
 let aim: Aim | null = null;
+/** The trip that a right-click would order. */
+let preview: { from: number; trip: Trip } | null = null;
 let over = false;
 /** False on the title screen. */
 let started = false;
@@ -54,7 +56,7 @@ function newGame(nextSeed: number): void {
   over = false;
   setOrderType("instant");
   selected = view.home;
-  hovered = aim = null;
+  hovered = aim = preview = null;
   pendingTime = heardTick = 0;
   $("difficulty").textContent = difficultyName(sim.powers);
   $("difficulty").title = describePowers(sim.powers);
@@ -158,7 +160,7 @@ document.addEventListener("visibilitychange", updateMusic);
 
 function openMenu(): void {
   menuSpeed = speed;
-  drag = aim = null;
+  drag = aim = preview = null;
   showTip(null, 0, 0);
   setSpeed(0);
   showPage("menu");
@@ -187,7 +189,7 @@ function setFraction(f: number): void {
 function finish(won: boolean): void {
   over = true;
   bleep();
-  aim = null;
+  aim = preview = null;
   showTip(null, 0, 0);
   setSpeed(0);
   $("e-title").textContent = won ? "Victory" : "Defeat";
@@ -199,14 +201,15 @@ function finish(won: boolean): void {
   showPage("end");
 }
 
-function order(from: number, to: number): void {
-  if (over || !canSend(from, to)) return;
+function order(from: number, trip: Trip): void {
+  if (over || !canSend(from, trip.to)) return;
   if (orderType === "standing") {
-    const policy = { to, keep: 1 - fraction };
+    const policy = { ...trip, keep: 1 - fraction };
     const { policy: old } = view.intendedPolicy(from);
-    if (old?.to !== to || old.keep !== policy.keep) view.issue(from, { kind: "standing", policy });
-  } else view.send(from, to, fraction);
+    if (JSON.stringify(old) !== JSON.stringify(policy)) view.issue(from, { kind: "standing", policy });
+  } else view.send(from, trip, fraction);
   blip();
+  preview = null;
   showTip(null, 0, 0);
   refresh();
 }
@@ -219,7 +222,7 @@ function setOrderType(type: OrderType): void {
 }
 
 const canSend = (from: number, to: number) =>
-  view.systems[from].near.includes(to) && view.commandable(view.project(FUTURE_YEARS), from);
+  from !== to && view.commandable(view.project(FUTURE_YEARS), from);
 
 // ------------------------------------------------------------------ panels
 
@@ -284,7 +287,8 @@ function refreshReport(id: number): void {
       .filter((f) => f.to === id && f.arriveTick > view.tick)
       .map((f) => ({
         tick: f.arriveTick,
-        text: `${f.observed ? "" : "~"}${f.ships} ${f.side === HUMAN ? "human" : "swarm"} ships`,
+        text: `${f.observed ? "" : "~"}${f.ships} ${f.side === HUMAN ? "human" : "swarm"} ships` +
+          (f.onward.length ? `, on to ${view.systems[f.onward[f.onward.length - 1]].name}` : ""),
       })),
   ].sort((a, b) => a.tick - b.tick);
   $("r-incoming").replaceChildren(...(incoming.length ? incoming : [null]).map((item) => {
@@ -326,6 +330,7 @@ function eventText(e: SimEvent): string {
     case "held": return `${at} held`;
     case "launch":
     case "relay": return `${e.ships} ships: ${at} to ${to}`;
+    case "halted": return `${e.ships} ships for ${to} join battle at ${at}`;
     case "swarm-launch": return `${e.ships} swarm: ${at} to ${to}`;
     case "standing":
       return e.to === undefined ? `${at} ends standing order` : `${at} begins sending to ${to}`;
@@ -337,7 +342,7 @@ function eventText(e: SimEvent): string {
 const relevant = (e: SimEvent) =>
   e.kind !== "relay" &&
   (e.kind !== "swarm-launch" || view.known(e.to!).owner === HUMAN);
-const ALERTS = new Set(["lost", "battle", "swarm-launch", "order-failed"]);
+const ALERTS = new Set(["lost", "battle", "swarm-launch", "halted", "order-failed"]);
 let logKey = "";
 /** Reports that arrived up to this tick have had their sound. */
 let heardTick = 0;
@@ -375,6 +380,7 @@ function refreshLog(): void {
 
 function select(id: number | null): void {
   selected = id;
+  preview = null;
   refresh();
 }
 
@@ -389,13 +395,21 @@ function showTip(text: string | null, x: number, y: number): void {
 }
 
 /** What an order sent this instant would set in motion, and when. */
-function forecast(from: number, to: number): string {
+function forecast(from: number, trip: Trip): string {
   const p = view.project(FUTURE_YEARS);
-  const plan = view.schedule(from, to);
+  const plan = view.schedule(from, trip);
+  const { to } = trip;
+  const names = plan.stops.slice(0, -1).map((s) => view.systems[s.id].name);
+  const blocked = plan.stops.slice(0, -1).find((s) => !passable(view.expected(p, s.id, s.tick)));
+  const via = [
+    ...(names.length ? [`Via ${names.join(", ")}`] : []),
+    ...(blocked ? [`Stops at ${view.systems[blocked.id].name}: swarm expected`] : []),
+  ];
   if (orderType === "standing") {
     const reserve = Math.round(view.systems[from].capacity * (1 - fraction));
     return [
       `${view.systems[from].name} to ${view.systems[to].name}, standing: all ships above ${reserve}`,
+      ...via,
       `Order received  +${plan.exec.toFixed(1)} yr`,
       `First landing   +${plan.arrive.toFixed(1)} yr or later`,
       `Seen here       +${plan.confirm.toFixed(1)} yr or later`,
@@ -406,6 +420,7 @@ function forecast(from: number, to: number): string {
   const there = view.expected(p, to, plan.arriveTick);
   return [
     `${view.systems[from].name} to ${view.systems[to].name}: ${fraction * 100}%, ~${ships} ships`,
+    ...via,
     `Order received  +${plan.exec.toFixed(1)} yr`,
     `Fleet lands     +${plan.arrive.toFixed(1)} yr, target ~${describe(there)}`,
     `Seen here       +${plan.confirm.toFixed(1)} yr`,
@@ -439,23 +454,20 @@ canvas.addEventListener("pointermove", (e) => {
       return;
     }
     if (!view.commandable(view.project(FUTURE_YEARS), drag.from)) return;
-    const target = hovered !== null && canSend(drag.from, hovered) ? hovered : null;
-    aim = { from: drag.from, x: e.clientX, y: e.clientY, target };
-    if (target !== null) showTip(forecast(drag.from, target), e.clientX, e.clientY);
-    else if (hovered !== null && hovered !== drag.from)
-      showTip("Out of jump range", e.clientX, e.clientY);
-    else showTip(null, 0, 0);
+    const trip = hovered !== null && canSend(drag.from, hovered) ? view.route(drag.from, hovered) : null;
+    aim = { from: drag.from, x: e.clientX, y: e.clientY, trip };
+    showTip(trip && forecast(drag.from, trip), e.clientX, e.clientY);
     return;
   }
-  if (selected !== null && hovered !== null && hovered !== selected && canSend(selected, hovered))
-    showTip(forecast(selected, hovered), e.clientX, e.clientY);
-  else showTip(null, 0, 0);
+  preview = selected !== null && hovered !== null && canSend(selected, hovered)
+    ? { from: selected, trip: view.route(selected, hovered) } : null;
+  showTip(preview && forecast(preview.from, preview.trip), e.clientX, e.clientY);
 });
 
 const release = (e: PointerEvent) => {
   if (!drag) return;
   if (!drag.moved) select(drag.from);
-  else if (e.type === "pointerup" && aim && aim.target !== null) order(aim.from, aim.target);
+  else if (e.type === "pointerup" && aim?.trip) order(aim.from, aim.trip);
   drag = aim = null;
   showTip(null, 0, 0);
 };
@@ -463,14 +475,14 @@ canvas.addEventListener("pointerup", release);
 canvas.addEventListener("pointercancel", release);
 canvas.addEventListener("pointerleave", () => {
   if (drag) return;
-  hovered = null;
+  hovered = preview = null;
   showTip(null, 0, 0);
 });
 
 canvas.addEventListener("contextmenu", (e) => {
   e.preventDefault();
   const to = map.pick(view, e.clientX, e.clientY);
-  if (selected !== null && to !== null && to !== selected) order(selected, to);
+  if (selected !== null && to !== null && to !== selected) order(selected, view.route(selected, to));
 });
 
 canvas.addEventListener("wheel", (e) => {
@@ -590,7 +602,7 @@ function frame(now: number): void {
   }
   map.draw({
     view, projection: view.project(FUTURE_YEARS), time: view.time + pendingTime,
-    selected, hovered, aim,
+    selected, hovered, aim, preview,
   });
   requestAnimationFrame(frame);
 }
