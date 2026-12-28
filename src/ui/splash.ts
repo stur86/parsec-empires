@@ -1,13 +1,13 @@
 import { wakeSound } from "./sound";
 
-/** Time for the logo to draw itself (see public/lightcone.svg) and then stay for a moment, in ms. */
+/** How long the logo shows, in ms. It takes 2300 to draw itself. */
 const SHOW_TIME = 3400;
-/** As in the style sheet, which also sets how long to hold for a skip. */
+/** As in the style sheet, which also sets the hold time. */
 const FADE_TIME = 500;
-/** A press let go within this time is a tap. A longer one was the start of a hold. */
+/** Longest press that counts as a tap. */
 const TAP_TIME = 300;
 
-/** The story so far, one screen each, with public/intro-1.svg and so on. */
+/** One screen each, illustrated by public/intro-1.svg to intro-6.svg. */
 const INTRO = [
   "The day we learned how to reach the stars was not one of celebration - it was a warning.",
   "An encrypted message came from a distant cluster. It took our best minds years to make sense of it.",
@@ -16,14 +16,14 @@ const INTRO = [
   "The Swarm is coming. But unlike their last victims...",
   "...we will be ready.",
 ];
-/** For the pictures to play out, and for a slow reader. */
+/** Leaves time for the pictures to play out. */
 const readingTime = (text: string) => Math.max(9000, 4500 + 60 * text.length);
 
 type Outcome = "time" | "tap" | "hold";
 
 /**
- * Follows keys and the pointer on `el`. Holding one fills the ring in the corner. What
- * ends a screen also ends the press, which does nothing to the next one, nor to the page below.
+ * Turns key and pointer presses into taps and holds. A press ends with the screen it began on,
+ * so it never affects the next one or the menu.
  */
 function watchPresses(el: HTMLElement) {
   let finish: ((o: Outcome) => void) | null = null;
@@ -56,12 +56,12 @@ function watchPresses(el: HTMLElement) {
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (heldKey === null) {
-      // Browser shortcuts are not meant for the game.
+      // Leave browser shortcuts alone.
       if (over || e.repeat || e.ctrlKey || e.metaKey || e.altKey || /^F\d+$/.test(e.key)) return;
       heldKey = e.code;
       press();
     }
-    // Else a key that is still down when the menu appears would press its first button.
+    // Keeps a key that is still down from pressing a menu button.
     e.preventDefault();
   };
   const onKeyUp = (e: KeyboardEvent) => {
@@ -98,7 +98,7 @@ function watchPresses(el: HTMLElement) {
   });
 
   return {
-    /** Resolves with what ends a screen. Time only runs out while the page can be seen. */
+    /** Resolves with what ends a screen. Waits while the tab is hidden. */
     next(ms: number): Promise<Outcome> {
       return new Promise((resolve) => {
         const timeUp = () => {
@@ -116,7 +116,7 @@ function watchPresses(el: HTMLElement) {
     stop(): void {
       over = true;
       cancel();
-      // A key that is still down is followed until it is let go.
+      // Else wait for the key to be released.
       if (heldKey === null) stopListening();
     },
   };
@@ -124,7 +124,7 @@ function watchPresses(el: HTMLElement) {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Loads a picture, whose animation starts with it. False if there is none. */
+/** Loads a picture, which starts its animation. False if it fails. */
 const load = (img: HTMLImageElement) => img.decode().then(() => true, () => false);
 
 /** Fades a screen out. */
@@ -135,13 +135,12 @@ async function leave(screen: HTMLElement): Promise<void> {
 }
 
 /**
- * Plays the studio logo and then the intro. A full ring skips the logo, or all of the intro. A tap turns to
- * the next screen of the intro, but leaves the logo alone. Resolves when the last screen starts to fade.
+ * Plays the studio logo, then the intro. A hold skips the logo, or the whole intro. A tap goes to the
+ * next intro screen. Resolves when the last screen starts to fade.
  */
 export async function splash(el: HTMLElement): Promise<void> {
   const presses = watchPresses(el);
 
-  // A game without its logo should still start.
   const logo = el.querySelector("img")!;
   if (await load(logo)) {
     const end = performance.now() + SHOW_TIME;

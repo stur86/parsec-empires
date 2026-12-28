@@ -8,9 +8,9 @@ export interface Sample {
 
 export interface ChartData {
   now: number;
-  /** Last tick that is known rather than guessed. */
+  /** Last tick seen. */
   knownTick: number;
-  /** Value at a tick, known or guessed. */
+  /** Value at a tick, seen or estimated. */
   at(tick: number): Sample;
   capacity?: number;
 }
@@ -75,7 +75,7 @@ export class Chart {
     const t = d && this.hoverTick(d);
     if (!d || t === null) return;
     const v = d.at(t);
-    const label = t <= d.knownTick ? "known" : "best guess";
+    const label = t <= d.knownTick ? "seen" : "estimate";
     this.tip(
       `Year ${(FIRST_YEAR + t * DT).toFixed(1)}, ${label}\n` +
         `Human ${Math.round(v.human)}   Swarm ${Math.round(v.swarm)}`, x, y);
@@ -118,7 +118,7 @@ export class Chart {
       ctx.setLineDash([]);
     }
 
-    // The gap between last light and today is what Command cannot see yet.
+    // Shade the time not seen yet.
     ctx.fillStyle = "rgba(223, 231, 242, 0.06)";
     ctx.fillRect(X(d.knownTick), PAD.top, X(d.now) - X(d.knownTick), h - PAD.top - PAD.bottom);
     ctx.strokeStyle = "rgba(223, 231, 242, 0.55)";

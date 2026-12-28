@@ -3,15 +3,13 @@ import { DT, HUMAN, lightTicks, NEUTRAL, RULES, SWARM } from "./rules";
 import type { Sim } from "./sim";
 
 /**
- * The swarm has no plan and no headquarters. Each nest acts alone on what it
- * can see from where it is, which is as light-delayed as anything Command sees.
+ * Each nest acts alone on what it can see, with the same light delay as Command.
  *
  *   1. An empty system in reach: send a part of the nest to settle it.
  *   2. A human system that looks weaker than the nest: throw almost all at it.
- *   3. Full, and nothing to eat: half the nest drifts to a random neighbour nest.
+ *   3. Full, with neither in reach: send half to a random neighbour nest.
  *
- * It ignores reinforcements, growth and what it leaves undefended. That is
- * what a thinking opponent gets to exploit.
+ * It ignores reinforcements, growth and what it leaves undefended.
  */
 export function swarmThink(sim: Sim): void {
   const cfg = RULES.swarm;

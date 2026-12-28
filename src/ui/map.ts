@@ -40,7 +40,7 @@ export class MapRenderer {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     this.zoom = Math.max(18, Math.min(w / (2 * radius + 7), h / ((2 * radius + 3) * TILT)));
-    // Lean away from the report panel in the bottom right corner.
+    // Offset from the report panel.
     this.camX = w > 1000 ? 1.4 : 0;
     this.camY = 0.4;
     this.tick = -1;
@@ -166,7 +166,7 @@ export class MapRenderer {
     }
   }
 
-  /** Orders crawling out at light speed, and the news of them crawling back. */
+  /** Orders on their way out, and news of them on its way back. */
   private signals(ctx: CanvasRenderingContext2D, { view, time }: Scene): void {
     const home = view.systems[view.home];
     for (const o of view.pendingOrders()) {
@@ -316,7 +316,7 @@ export class MapRenderer {
       ctx.arc(x, y, core - 1.5, 0, Math.PI * 2);
       ctx.fill();
     } else if (g.owner === SWARM) {
-      // A dark pupil: faction must not rest on colour alone.
+      // A dark centre, so faction does not depend on colour alone.
       ctx.fillStyle = COLORS.bg;
       ctx.beginPath();
       ctx.arc(x, y, core * 0.4, 0, Math.PI * 2);

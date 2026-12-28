@@ -25,8 +25,7 @@ export interface Projection {
 
 /**
  * Everything Command can know at this moment: the truth, cut off at the past
- * light cone, plus its own orders. The only door between the simulation and
- * whoever plays it.
+ * light cone, plus its own orders. Players reach the simulation only through this.
  */
 export class CommandView {
   private cache: { key: string; value: Projection } | null = null;
@@ -132,7 +131,7 @@ export class CommandView {
     return out;
   }
 
-  /** The swarm is gone, as far as light can tell, which is certainty. */
+  /** No swarm left anywhere, seen from Command. */
   swarmExtinct(): boolean {
     return (
       this.systems.every((_, i) => this.known(i).owner !== SWARM && this.known(i).swarm <= 0) &&

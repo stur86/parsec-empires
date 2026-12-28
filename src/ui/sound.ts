@@ -1,6 +1,6 @@
-/** Two synthesised sounds, a blip for the player's commands and a bleep for bad news, and the music. */
+/** Music, and two synthesised sounds: a blip for commands and a bleep for alerts. */
 const STORE = "parsec-empires.muted";
-/** Seconds between bleeps, so that a busy front does not become a siren. */
+/** Minimum seconds between bleeps. */
 const ALERT_GAP = 1.5;
 
 interface Track {
@@ -14,9 +14,8 @@ interface Track {
 }
 
 /**
- * The game's file has half a second of the loop's other end on both sides. The repeated part starts
- * inside it, so the silence that MP3 encoders add at the ends is never heard. It is 48 bars of
- * 4 beats at 112 BPM. The menu's piece ends in silence and needs none of this.
+ * MP3 encoders add silence at both ends. The game's file is padded with half a second of the loop's
+ * other end, and the loop (48 bars of 4 beats at 112 BPM) starts inside the padding.
  */
 const TRACKS: Record<"game" | "menu", Track> = {
   game: { file: "music.mp3", volume: 0.7, loop: [0.25, 0.25 + (48 * 4 * 60) / 112] },
@@ -94,14 +93,14 @@ async function startTrack(track: Track, ac: AudioContext): Promise<void> {
     out.gain.setValueAtTime(0, ac.currentTime);
     fadeMusic();
   } catch (e) {
-    // The game goes on without music; the next fade in tries again.
+    // The next fade in tries again.
     console.warn("No music", e);
     out.disconnect();
     track.gain = undefined;
   }
 }
 
-/** Some browsers let sound start by itself, for example on sites where it is played often. */
+/** Some browsers allow sound without a click or key press. */
 function askForSound(): void {
   if (ctx) return;
   const ac = (ctx = new AudioContext());
@@ -117,7 +116,7 @@ export function wakeSound(): void {
   fadeMusic();
 }
 
-// On the window, so that it runs after the buttons: a click on Play does not start the menu's music.
+// On the window, to run after the buttons: starting a game should not start the menu's music.
 for (const type of ["click", "keydown"]) addEventListener(type, wakeSound);
 
 function tone(ac: AudioContext, type: OscillatorType, hz: number, start: number, length: number, volume: number): void {

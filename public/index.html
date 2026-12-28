@@ -17,56 +17,58 @@
 <canvas id="map" aria-label="Tactical map of the sector"></canvas>
 
 <header class="box" id="sector">
-  <div class="title"><h1>Parsec Empires</h1><button id="menu" title="Pause and open the menu (Esc)">Menu</button></div>
+  <div class="title"><h1>Parsec Empires</h1><button id="menu" title="Esc">Menu</button></div>
   <div class="row"><span>Year</span><b id="year"></b></div>
-  <div class="row"><span>Swarm</span><b id="difficulty"></b></div>
+  <div class="row"><span>Difficulty</span><b id="difficulty"></b></div>
   <div class="row"><span>Systems held</span><b id="held"></b></div>
-  <h2>Sector strength <small>all ships</small></h2>
+  <h2>Total ships</h2>
   <canvas id="sector-chart" class="chart"></canvas>
   <div class="legend">
     <span class="human">Human</span><span class="swarm">Swarm</span>
-    <span class="faint">faint: best guess</span>
+    <span class="faint" title="Based on the last light received">Faint: estimate</span>
   </div>
 </header>
 
 <nav class="box" id="clock" aria-label="Time controls">
   <button data-speed="0" title="Pause (Space)">❚❚</button>
-  <button data-speed="0.5" title="Half a year per second">▶</button>
-  <button data-speed="1" title="One year per second">▶▶</button>
+  <button data-speed="0.5" title="0.5 years per second">▶</button>
+  <button data-speed="1" title="1 year per second">▶▶</button>
   <button data-speed="2.5" title="2.5 years per second">▶▶▶</button>
 </nav>
 
-<section class="box" id="log" aria-label="Incoming reports">
-  <h2>Incoming reports</h2>
+<div class="box seg" id="order-types" role="group" aria-label="Order type">
+  <span>Orders</span>
+  <button data-order="instant" title="Send ships once (O)">Instant</button>
+  <button data-order="standing" title="Keep sending ships until cleared (O)">Standing</button>
+</div>
+
+<section class="box" id="log" aria-label="Reports">
+  <h2>Reports</h2>
   <ol id="log-list"></ol>
 </section>
 
-<section class="box" id="report" aria-label="System status report" hidden>
+<section class="box" id="report" aria-label="Selected system" hidden>
   <div class="title"><h2 id="r-name"></h2><span id="r-owner"></span></div>
-  <div class="row"><span>Distance</span><b id="r-dist"></b></div>
-  <div class="row"><span>Last light</span><b id="r-light"></b></div>
-  <div class="row"><span>Garrison as seen</span><b id="r-seen"></b></div>
-  <div class="row"><span>Best guess, today</span><b id="r-now"></b></div>
+  <div class="row" title="Light and orders take one year per light year"><span>Distance</span><b id="r-dist"></b></div>
+  <div class="row" title="Date of the latest light received from here"><span>Last seen</span><b id="r-light"></b></div>
+  <div class="row"><span>Garrison when seen</span><b id="r-seen"></b></div>
+  <div class="row" title="Projected from the last light received"><span>Garrison now (est.)</span><b id="r-now"></b></div>
   <div class="row"><span>Capacity / spawn rate</span><b id="r-eco"></b></div>
-  <h2>Population analysis <small>ships present</small></h2>
+  <h2>Ships</h2>
   <canvas id="r-chart" class="chart tall"></canvas>
   <div class="legend">
     <span class="human">Human</span><span class="swarm">Swarm</span>
-    <span class="cap">Capacity</span><span class="faint">faint: best guess</span>
+    <span class="cap">Capacity</span><span class="faint" title="Based on the last light received">Faint: estimate</span>
   </div>
-  <ul id="r-traffic"></ul>
+  <h2>Incoming</h2>
+  <ul id="r-incoming"></ul>
   <div id="r-orders">
-    <div class="seg" role="group" aria-label="Share of garrison to send">
-      <span>Send</span>
-      <button data-fraction="0.25">25%</button><button data-fraction="0.5">50%</button>
-      <button data-fraction="0.75">75%</button><button data-fraction="1">100%</button>
+    <div class="seg" role="group" aria-label="Share of ships to send">
+      <span title="Share of ships to send. Standing orders keep the rest in reserve.">Send</span>
+      <button data-fraction="0.25" title="1">25%</button><button data-fraction="0.5" title="2">50%</button>
+      <button data-fraction="0.75" title="3">75%</button><button data-fraction="1" title="4">100%</button>
     </div>
-    <div class="modes">
-      <button id="ongoing" aria-pressed="false" title="Orders repeat until cleared (O)">Ongoing orders</button>
-      <button id="r-clear">Clear orders</button>
-    </div>
-    <p id="r-ongoing"></p>
-    <p id="r-hint"></p>
+    <div class="seg"><span>Standing</span><b id="r-standing"></b><button id="r-clear">Clear</button></div>
   </div>
 </section>
 
@@ -82,6 +84,17 @@
       <button id="m-help">How To Play</button>
       <button id="m-sound"></button>
     </nav>
+    <dl class="keys" id="m-keys" aria-label="Controls">
+      <div><dt><kbd>Drag</kbd></dt><dd>Send ships / pan</dd></div>
+      <div><dt><kbd>Right-click</kbd></dt><dd>Send from selected</dd></div>
+      <div><dt><kbd>Wheel</kbd></dt><dd>Zoom</dd></div>
+      <div><dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Send 25–100%</dd></div>
+      <div><dt><kbd>O</kbd></dt><dd>Order type</dd></div>
+      <div><dt><kbd>Space</kbd></dt><dd>Pause</dd></div>
+      <div><dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>Slower / faster</dd></div>
+      <div><dt><kbd>M</kbd></dt><dd>Sound</dd></div>
+      <div><dt><kbd>Esc</kbd></dt><dd>Deselect / menu</dd></div>
+    </dl>
   </main>
 
   <section class="page box card" id="page-new" aria-labelledby="new-title" hidden>
@@ -92,32 +105,31 @@
       <button data-difficulty="hard">Hard</button>
       <button data-difficulty="brutal">Brutal</button>
     </div>
-    <p id="n-powers"></p>
     <details id="n-advanced">
       <summary>Advanced Settings</summary>
-      <div class="seg" role="group" aria-label="Swarm spawn rate, against yours">
-        <span>Swarm spawn rate, against yours</span>
+      <div class="seg" role="group" aria-label="Swarm spawn rate">
+        <span title="Relative to yours">Swarm spawn rate</span>
         <button data-power="growth" data-value="0.5">50%</button>
         <button data-power="growth" data-value="0.75">75%</button>
         <button data-power="growth" data-value="1">100%</button>
         <button data-power="growth" data-value="1.25">125%</button>
         <button data-power="growth" data-value="1.5">150%</button>
       </div>
-      <div class="seg" role="group" aria-label="Swarm fleet speed (yours: 0.6c)">
-        <span>Swarm fleet speed (yours: 0.6c)</span>
+      <div class="seg" role="group" aria-label="Swarm fleet speed">
+        <span title="Yours is 0.6c">Swarm fleet speed</span>
         <button data-power="speed" data-value="0.3">0.3c</button>
         <button data-power="speed" data-value="0.4">0.4c</button>
         <button data-power="speed" data-value="0.5">0.5c</button>
         <button data-power="speed" data-value="0.6">0.6c</button>
       </div>
-      <div class="seg" role="group" aria-label="Nests decide every">
-        <span>Nests decide every</span>
+      <div class="seg" role="group" aria-label="Nests act every">
+        <span>Nests act every</span>
         <button data-power="thinkEvery" data-value="5">5 yr</button>
         <button data-power="thinkEvery" data-value="3">3 yr</button>
         <button data-power="thinkEvery" data-value="1.5">1.5 yr</button>
       </div>
-      <div class="seg" role="group" aria-label="Nests at the start">
-        <span>Nests at the start</span>
+      <div class="seg" role="group" aria-label="Starting nests">
+        <span>Starting nests</span>
         <button data-power="nests" data-value="1">1</button>
         <button data-power="nests" data-value="2">2</button>
         <button data-power="nests" data-value="3">3</button>
@@ -136,23 +148,26 @@
 
   <section class="page box card" id="page-help" aria-labelledby="help-title" hidden>
     <h1 id="help-title">How To Play</h1>
-    <p>You command from the star marked with a square. Everything you see of another system is as old as its
-    distance in light years, and every order takes as long to get there.</p>
+    <h2>Goal</h2>
+    <p>Destroy every swarm nest. If your home star falls, you lose.</p>
+    <h2>Light delay</h2>
+    <p>You see a system 6 light years away as it was 6 years ago. Orders take 6 years to reach it.
+    Bright chart lines are what you have seen; faint ones are estimates.</p>
+    <h2>Orders</h2>
     <ul>
-      <li><b>Drag</b> from one of your systems to a neighbour to send ships, or select it
-      and <b>right-click</b> the target. Orders cannot be recalled.</li>
-      <li>Switch on <b>Ongoing orders</b> and the same gestures set up a regular
-      convoy: the system keeps sending whatever it has above its reserve.</li>
-      <li>Garrisons grow up to capacity. Where both sides meet, each destroys the other
-      in proportion to its own numbers, until one is left.</li>
-      <li>The swarm is hungry, not clever: it takes any empty system, and strikes any
-      that looks weaker than itself.</li>
-      <li>Bright lines are what you know. Faint ones are a guess.</li>
+      <li>Drag from one of your systems to a linked one, or select it and right-click the target.</li>
+      <li><b>Instant</b> orders send a share of the ships once.</li>
+      <li><b>Standing</b> orders keep a reserve and send every ship above it, until cleared.</li>
+      <li>Orders cannot be recalled.</li>
     </ul>
-    <p>Destroy every swarm nest. Do not lose your own star.</p>
-    <p class="keys"><kbd>Space</kbd> pause <kbd>1</kbd>–<kbd>4</kbd> share to send
-    <kbd>O</kbd> ongoing orders <kbd>,</kbd> <kbd>.</kbd> speed <kbd>wheel</kbd> zoom <kbd>drag</kbd> pan
-    <kbd>M</kbd> sound <kbd>Esc</kbd> deselect, then menu</p>
+    <h2>Systems</h2>
+    <ul>
+      <li>Your systems build ships up to their capacity.</li>
+      <li>Send ships to an empty system to settle it.</li>
+      <li>In battle, the larger force destroys ships faster.</li>
+    </ul>
+    <h2>The swarm</h2>
+    <p>Each nest acts alone. It settles empty systems first, then attacks any of yours that looks weaker.</p>
     <div class="actions"><button data-back>Back</button></div>
   </section>
 
@@ -161,7 +176,7 @@
     <p id="e-text"></p>
     <div class="actions">
       <button class="primary" id="e-new">New Game</button>
-      <button id="e-again">Same sector again</button>
+      <button id="e-again">Replay Sector</button>
       <button data-back>Main Menu</button>
     </div>
   </section>

@@ -1,8 +1,7 @@
 # Parsec Empires
 
-A minimalist space strategy game in which light speed limits what you know and
-how fast you can act. You command from a single star. A system 6 light years away is seen
-as it was 6 years ago, and an order sent there arrives 6 years from now.
+A minimalist space strategy game with light-speed delay. You command from a single star:
+you see a system 6 light years away as it was 6 years ago, and orders take 6 years to reach it.
 
 ## Run
 
@@ -14,48 +13,47 @@ bun test
 bun run typecheck
 ```
 
-`?seed=7&swarm=hard` in the address picks a sector and a difficulty. Adding `&auto` lets a bot play it.
-The seed can also be typed under New Game, Advanced Settings.
+`?seed=7&swarm=hard` in the address picks a sector and a difficulty. `&auto` lets a bot play.
+The seed can also be set under New Game, Advanced Settings.
 
 ## Rules
 
 - Systems spawn ships at a fixed rate up to capacity. Empty ones go to whoever arrives.
 - Fleets jump up to 5 LY: human ones at 0.6c, swarm ones slower.
-- Where both sides meet, each loses ships in proportion to the other's numbers
-  until one is left, who takes the system.
-- An ongoing order makes a system send everything above a reserve to a neighbour
-  (sending 25% keeps 75% of capacity in reserve), each time a worthwhile group
-  has gathered. It travels at light speed too, and lapses if the system falls.
-- Each nest acts alone on what it can see from where it is: settle an empty neighbour, else strike a human system that looks
-  weaker, else, when full, drift to another nest.
-- You win when the light of the last nest's end reaches you. You lose if your home star falls.
+- In battle, each side loses ships in proportion to the other's numbers. The survivor takes the system.
+- An instant order sends a share of the ships once.
+- A standing order sends everything above a reserve to a neighbour, in groups (sending 25% keeps
+  75% of capacity in reserve). It ends if the system falls.
+- Each nest acts alone on what it can see. In order of preference it settles an empty neighbour, attacks
+  a human system that looks weaker or, when full, sends ships to another nest.
+- You win when you see the last nest destroyed. You lose if your home star falls.
 
 ## Code
 
 | Path | Role |
 | --- | --- |
 | `src/sim/rules.ts` | Every tunable number, and what happens within one system |
-| `src/sim/sim.ts` | The truth: state, history, fleets, orders in transit |
+| `src/sim/sim.ts` | Actual state, history, fleets, orders in transit |
 | `src/sim/swarm.ts` | The enemy |
-| `src/sim/view.ts` | `CommandView`: the truth cut at the past light cone, and projections |
-| `src/sim/bots.ts` | Stand-in players for balancing |
+| `src/sim/view.ts` | `CommandView`: what Command can see, and projections |
+| `src/sim/bots.ts` | Bots for balancing |
 | `src/ui/`, `src/main.ts` | Map, charts, panels, sound, input |
 | `music/light-lag.json`, `music/old-light.json` | The game's and the menu's music, as Simple Studio songs |
-| `art/` | The studio's logo as designed; `public/lightcone.svg` is the version that draws itself |
-| `public/intro-1.svg` to `intro-6.svg` | The intro's pictures; its text is in `src/ui/splash.ts` |
-| `public/menu.mp3` | The menu's music as audio |
-| `public/music.mp3` | The game's music as audio, with half a second of the loop's other end on both sides (see `src/ui/sound.ts`) |
+| `art/` | Original studio logo; `public/lightcone.svg` is the animated version |
+| `public/intro-1.svg` to `intro-6.svg` | Intro pictures; the text is in `src/ui/splash.ts` |
+| `public/menu.mp3` | Menu music |
+| `public/music.mp3` | Game music, padded for looping (see `src/ui/sound.ts`) |
 
-The interface and the bots reach the simulation's state only through `CommandView`.
-Projections run the same rules forward from known information, so they are
-exact unless the swarm does something not yet seen; the tests check both.
+The interface and the bots read the simulation only through `CommandView`.
+Projections apply the same rules to known information, so they are exact unless
+the swarm does something not yet seen. The tests check both.
 
 ## Balance
 
 `bun run balance [games] [variants,...] [bots,...]` plays many sectors in
 parallel. A variant is a difficulty with optional changes, such as
 `hard+growth=1.1+nests=2`. The difficulties are in `DIFFICULTIES` in
-`src/sim/rules.ts`; Advanced Settings on the New Game page also sets each power by itself.
+`src/sim/rules.ts`.
 
 Wins over 60 sectors:
 

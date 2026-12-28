@@ -97,7 +97,7 @@ export function routes(points: readonly Point[]): number[][] {
   return d;
 }
 
-/** Rejects crowding, unreachable corners, long ways round and blind sides. */
+/** Rejects crowded or disconnected layouts, long detours, and directions with no neighbour. */
 export function wellConnected(points: readonly Point[]): boolean {
   const { detourFromCommand, detourNearby, blindAngle } = RULES.layout;
   for (let i = 0; i < points.length; i++)
