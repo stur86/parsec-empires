@@ -40,8 +40,6 @@ let hovered: number | null = null;
 let aim: Aim | null = null;
 /** The trip that a right-click would order. */
 let preview: { from: number; trip: Trip } | null = null;
-/** System whose raze order waits for a second click. */
-let razing: number | null = null;
 let over = false;
 /** False on the title screen. */
 let started = false;
@@ -58,7 +56,7 @@ function newGame(nextSeed: number): void {
   over = false;
   setOrderType("instant");
   selected = view.home;
-  hovered = aim = preview = razing = null;
+  hovered = aim = preview = null;
   pendingTime = heardTick = 0;
   $("difficulty").textContent = difficultyName(sim.powers);
   $("difficulty").title = describePowers(sim.powers);
@@ -131,6 +129,7 @@ type Page = "menu" | "new" | "help" | "end";
 const HUD = ["sector", "clock", "order-types", "log", "report"];
 
 function showPage(page: Page): void {
+  holdRaze(false);
   for (const p of ["menu", "new", "help", "end"]) $(`page-${p}`).hidden = p !== page;
   $("m-continue").hidden = $("m-keys").hidden = !started || over;
   $("m-linked").hidden = started || !linkedSeed;
@@ -308,12 +307,11 @@ function refreshReport(id: number): void {
 
   const commandable = view.commandable(p, id);
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-fraction]")) b.disabled = !commandable;
-  if (razing !== id) razing = null;
   const razeButton = $<HTMLButtonElement>("r-raze");
   razeButton.disabled = !commandable || id === view.home ||
     view.pendingOrders().some((o) => o.from === id && o.task.kind === "raze");
-  razeButton.textContent = razing === null ? "Raze" : "Confirm";
-  razeButton.title = `Stop production here for ${RULES.razeYears} years, whoever holds the system. ` +
+  if (razeButton.disabled) holdRaze(false);
+  razeButton.title = `Hold to stop production here for ${RULES.razeYears} years, whoever holds the system. ` +
     `Order received in ${view.schedule(id, id).exec.toFixed(1)} yr.`;
   const { policy, confirmed } = view.intendedPolicy(id);
   const active = commandable ? policy : null;
@@ -394,7 +392,8 @@ function refreshLog(): void {
 
 function select(id: number | null): void {
   selected = id;
-  preview = razing = null;
+  preview = null;
+  holdRaze(false);
   refresh();
 }
 
@@ -529,13 +528,36 @@ $("r-clear").onclick = (e) => {
   refresh();
 };
 
-$("r-raze").onclick = (e) => {
-  if (over || selected === null) return;
-  if (razing === selected) view.issue(selected, { kind: "raze" });
-  razing = razing === null ? selected : null;
-  releaseFocus($("r-raze"), e);
-  refresh();
-};
+/** The button fills while held, and razes once full. The style sheet sets the time. */
+function holdRaze(on: boolean): void {
+  $("r-raze").classList.toggle("holding", on);
+}
+
+{
+  const button = $<HTMLButtonElement>("r-raze");
+  const cancel = () => holdRaze(false);
+  button.addEventListener("pointerdown", (e) => e.button === 0 && !over && holdRaze(true));
+  for (const type of ["pointerup", "pointerleave", "pointercancel", "blur", "keyup"])
+    button.addEventListener(type, cancel);
+  window.addEventListener("blur", cancel);
+  // Keeps the mouse from taking the focus, and a long touch from opening a menu.
+  for (const type of ["mousedown", "contextmenu"]) button.addEventListener(type, (e) => e.preventDefault());
+  // Space pauses the game, so only Enter works from the keyboard.
+  button.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    if (!e.repeat && !over) holdRaze(true);
+  });
+  button.addEventListener("transitionend", (e) => {
+    if (e.pseudoElement !== "::before" || !button.classList.contains("holding")) return;
+    cancel();
+    button.blur();
+    if (over || selected === null) return;
+    view.issue(selected, { kind: "raze" });
+    blip();
+    refresh();
+  });
+}
 
 window.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;

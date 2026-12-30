@@ -69,7 +69,16 @@ small { color: var(--dim); font-weight: 400; font-size: 11px; margin-left: 4px; 
 #r-incoming span { display: inline-block; width: 9ch; }
 #r-orders { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
 #r-orders .seg + .seg { margin-top: 6px; }
-#r-raze { width: 10ch; box-sizing: content-box; }
+#r-raze {
+  width: 10ch; box-sizing: content-box; position: relative; isolation: isolate;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+/* Drains fast when let go. The time to hold is the one under .holding. */
+#r-raze::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; background: var(--human); opacity: 0.6;
+  transform: scaleX(0); transform-origin: left; transition: transform 0.25s linear;
+}
+#r-raze.holding::before { transform: none; transition-duration: 1.2s; }
 #r-standing, #r-razed { font-weight: 500; }
 #r-standing.unconfirmed { color: var(--dim); }
 .seg { display: flex; gap: 4px; align-items: center; }
