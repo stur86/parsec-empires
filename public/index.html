@@ -20,6 +20,7 @@
   <div class="title"><h1>Parsec Empires</h1><button id="menu" title="Esc">Menu</button></div>
   <div class="row"><span>Year</span><b id="year"></b></div>
   <div class="row"><span>Difficulty</span><b id="difficulty"></b></div>
+  <div class="row"><span>Map</span><b id="map-name"></b></div>
   <div class="row"><span>Systems held</span><b id="held"></b></div>
   <h2>Total ships</h2>
   <canvas id="sector-chart" class="chart"></canvas>
@@ -106,8 +107,33 @@
       <button data-difficulty="hard">Hard</button>
       <button data-difficulty="brutal">Brutal</button>
     </div>
+    <div class="map-settings">
+      <div class="seg" role="group" aria-label="Map type">
+        <span>Map type</span>
+        <div>
+          <button data-map="disc">Disc</button>
+          <button data-map="ring" title="Light crosses the middle, ships go around">Ring</button>
+          <button data-map="holes" title="A disc with regions without stars">Holes</button>
+          <button data-map="clusters" title="Two groups of stars, joined by one or two corridors">Clusters</button>
+          <button data-map="triangle" title="Three groups of stars, each joined to the others by a corridor">Triangle</button>
+          <button data-map="midway" title="Three groups of stars in a row: you, an empty battlefield, the swarm">Midway</button>
+          <button data-map="random">Random</button>
+        </div>
+      </div>
+      <div class="seg" role="group" aria-label="Map size">
+        <span>Map size</span>
+        <button data-size="standard">Standard</button>
+        <button data-size="large" title="60% more systems">Large</button>
+        <button data-size="huge" title="More than twice the systems">Huge</button>
+      </div>
+      <div class="seg">
+        <span><label for="n-seed">Map seed</label></span>
+        <button id="n-same"></button>
+        <input id="n-seed" inputmode="numeric" maxlength="9" placeholder="random" autocomplete="off">
+      </div>
+    </div>
     <details id="n-advanced">
-      <summary>Advanced Settings</summary>
+      <summary>Advanced Difficulty Settings</summary>
       <div class="seg" role="group" aria-label="Swarm spawn rate">
         <span title="Relative to yours">Swarm spawn rate</span>
         <button data-power="growth" data-value="0.5">50%</button>
@@ -142,11 +168,6 @@
         <button data-power="battle" data-value="0.5">50%</button>
         <button data-power="battle" data-value="1">100%</button>
       </div>
-      <div class="seg">
-        <span><label for="n-seed">Sector seed</label></span>
-        <button id="n-same"></button>
-        <input id="n-seed" inputmode="numeric" maxlength="9" placeholder="random" autocomplete="off">
-      </div>
     </details>
     <div class="actions">
       <button class="primary" id="n-start">Start</button>
@@ -160,7 +181,8 @@
     <p>Destroy every swarm nest. If your home star falls, you lose.</p>
     <h2>Light delay</h2>
     <p>You see a system 6 light years away as it was 6 years ago. Orders take 6 years to reach it.
-    Bright chart lines are what you have seen; faint ones are estimates.</p>
+    Bright chart lines are what you have seen; faint ones are estimates. The "order" line marks when an order
+    sent now would arrive.</p>
     <h2>Orders</h2>
     <ul>
       <li>Drag from one of your systems to any other, or select it and right-click the target.</li>

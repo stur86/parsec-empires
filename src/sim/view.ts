@@ -119,14 +119,14 @@ export class CommandView {
         const u = (t - f.departTick) / (f.arriveTick - f.departTick);
         return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
       };
-      // Light left the fleet at t and got here now: t + |pos(t)| = now.
+      // Light left the fleet at t and got here now: t + distance(pos(t), home) = now.
       // Slower than light, so the left side only grows and bisection works.
       let lo = f.departTick;
       let hi = Math.min(f.arriveTick, this.sim.tick);
       for (let k = 0; k < 24; k++) {
         const mid = (lo + hi) / 2;
         const p = pos(mid);
-        if (mid * DT + Math.hypot(p.x, p.y) > this.time) hi = mid;
+        if (mid * DT + distance(p, this.systems[this.home]) > this.time) hi = mid;
         else lo = mid;
       }
       out.push({ ...f, ...pos(lo), age: this.time - lo * DT });
@@ -186,6 +186,9 @@ export class CommandView {
       expect(f);
     };
 
+    const due = new Map<number, Order[]>();
+    for (const o of pending) due.set(o.execTick, [...(due.get(o.execTick) ?? []), o]);
+
     const first = Math.min(...start);
     for (let t = first + 1; t <= endTick; t++) {
       const landing = arrivals.get(t);
@@ -193,13 +196,12 @@ export class CommandView {
         if (t <= start[i]) continue;
         const g = state[i];
         advance(g, this.systems[i], this.sim.powers, t);
-        if (landing)
+        if (landing?.some((f) => f.to === i))
           for (const f of land(g, landing.filter((f) => f.to === i))) depart(i, f.onward, f.ships, t);
         settle(g);
         if (g.owner !== HUMAN) policies[i] = null;
       }
-      for (const o of pending) {
-        if (o.execTick !== t) continue;
+      for (const o of due.get(t) ?? []) {
         const g = state[o.from];
         if (g.owner !== HUMAN) continue;
         if (o.task.kind === "standing") {
@@ -224,35 +226,38 @@ export class CommandView {
       }
       for (let i = 0; i < n; i++) {
         if (t <= start[i]) continue;
-        series[i].owner.push(state[i].owner);
-        series[i].human.push(state[i].human);
-        series[i].swarm.push(state[i].swarm);
-        series[i].razed.push(state[i].razed);
-        series[i].policy.push(policies[i]);
+        const s = series[i];
+        const g = state[i];
+        s.owner.push(g.owner);
+        s.human.push(g.human);
+        s.swarm.push(g.swarm);
+        s.razed.push(g.razed);
+        s.policy.push(policies[i]);
       }
     }
 
     // Fleets seen to land within the window were in flight for part of it.
     const flown: Fleet[] = this.sim.landed.filter((f) => f.arriveTick <= this.knownTick(f.to));
     flown.push(...fleets);
-    const totals = { start: first, human: [] as number[], swarm: [] as number[] };
-    for (let t = first; t <= endTick; t++) {
-      let human = 0;
-      let swarm = 0;
-      for (let i = 0; i < n; i++) {
-        const known = t < start[i];
-        const h = known ? this.sim.history[i] : series[i];
-        const k = known ? t : t - start[i];
-        human += h.human[k];
-        swarm += h.swarm[k];
+    const zeros = () => new Array<number>(endTick - first + 1).fill(0);
+    const totals = { start: first, human: zeros(), swarm: zeros() };
+    // One system at a time, then one fleet at a time: much faster than tick by tick.
+    for (let i = 0; i < n; i++) {
+      const past = this.sim.history[i];
+      const next = series[i];
+      for (let t = first; t < start[i]; t++) {
+        totals.human[t - first] += past.human[t];
+        totals.swarm[t - first] += past.swarm[t];
       }
-      for (const f of flown)
-        if (f.departTick <= t && t < f.arriveTick) {
-          if (f.side === HUMAN) human += f.ships;
-          else swarm += f.ships;
-        }
-      totals.human.push(human);
-      totals.swarm.push(swarm);
+      for (let t = start[i]; t <= endTick; t++) {
+        totals.human[t - first] += next.human[t - start[i]];
+        totals.swarm[t - first] += next.swarm[t - start[i]];
+      }
+    }
+    for (const f of flown) {
+      const sum = f.side === HUMAN ? totals.human : totals.swarm;
+      const end = Math.min(f.arriveTick - 1, endTick);
+      for (let t = Math.max(first, f.departTick); t <= end; t++) sum[t - first] += f.ships;
     }
     const value = { start, series, fleets, totals, endTick };
     this.cache = { key, value };

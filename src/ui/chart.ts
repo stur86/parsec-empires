@@ -13,6 +13,8 @@ export interface ChartData {
   /** Value at a tick, seen or estimated. */
   at(tick: number): Sample;
   capacity?: number;
+  /** When an order sent now would arrive. */
+  orderTick?: number;
 }
 
 export const PAST_YEARS = 45;
@@ -59,14 +61,15 @@ export class Chart {
 
   private range(d: ChartData) {
     const from = Math.max(0, d.now - Math.round(PAST_YEARS / DT));
-    return { from, to: from + Math.round((PAST_YEARS + FUTURE_YEARS) / DT) };
+    // Far systems need more room, to show when an order arrives.
+    const ahead = Math.max(Math.round(FUTURE_YEARS / DT), (d.orderTick ?? 0) - d.now + Math.round(2 / DT));
+    return { from, to: from + Math.round(PAST_YEARS / DT) + ahead, last: d.now + ahead };
   }
 
   private hoverTick(d: ChartData): number | null {
     if (this.hoverX === null) return null;
-    const { from, to } = this.range(d);
+    const { from, to, last } = this.range(d);
     const u = (this.hoverX - PAD.left) / (this.canvas.clientWidth - PAD.left - PAD.right);
-    const last = Math.min(to, d.now + Math.round(FUTURE_YEARS / DT));
     return Math.min(last, Math.max(from, Math.round(from + u * (to - from))));
   }
 
@@ -85,8 +88,7 @@ export class Chart {
     const d = this.data;
     if (!d || !this.canvas.clientWidth) return;
     const { ctx, w, h } = fit(this.canvas);
-    const { from, to } = this.range(d);
-    const last = Math.min(to, d.now + Math.round(FUTURE_YEARS / DT));
+    const { from, to, last } = this.range(d);
     // Every tick, even if several share a pixel: skipping some would catch a
     // narrow peak in one frame and miss it in the next.
     const ticks = Array.from({ length: last - from + 1 }, (_, k) => from + k);
@@ -125,6 +127,15 @@ export class Chart {
     line(ctx, X(d.now), PAD.top, X(d.now), h - PAD.bottom);
     ctx.fillStyle = COLORS.ink;
     ctx.fillText("today", X(d.now), 9);
+    if (d.orderTick !== undefined) {
+      const x = X(d.orderTick);
+      ctx.strokeStyle = "rgba(223, 231, 242, 0.28)";
+      line(ctx, x, PAD.top, x, h - PAD.bottom);
+      ctx.fillStyle = COLORS.dim;
+      // Clear of "today", and within the chart.
+      const half = ctx.measureText("order").width / 2;
+      ctx.fillText("order", Math.min(w - half - 1, Math.max(x, X(d.now) + 20 + half)), 9);
+    }
 
     ctx.lineWidth = 2;
     ctx.lineJoin = "round";

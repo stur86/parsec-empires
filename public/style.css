@@ -145,7 +145,9 @@ button[aria-pressed="true"] { background: #dfe7f2; color: #070b12; border-color:
 }
 #n-seed:focus-visible { outline: 2px solid var(--human); outline-offset: 1px; }
 #n-seed::placeholder { color: var(--dim); opacity: 1; }
-#n-advanced .seg { margin-top: 6px; flex-wrap: wrap; }
+#n-advanced .seg, .map-settings .seg { margin-top: 6px; flex-wrap: wrap; }
+.map-settings { margin-top: 16px; }
+.map-settings .seg div { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .card h2 { font-size: 13px; margin: 14px 0 2px; color: var(--human); }
 .card h2 + p, .card h2 + ul { margin: 0; }
 .keys {

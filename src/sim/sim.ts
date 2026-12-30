@@ -2,7 +2,7 @@ import { distance, generateMap, mulberry32, type StarSystem } from "./map";
 import {
   advance, detachment, DIFFICULTIES, DT, HUMAN, land, legs, lightTicks, NEUTRAL, raze, RULES, settle, surplus, SWARM,
   travelTicks, type Garrison, type Owner, type Policy, type Side,
-  type SwarmPowers, type Trip,
+  type MapSize, type SwarmPowers, type Topology, type Trip,
 } from "./rules";
 import { swarmThink } from "./swarm";
 
@@ -79,8 +79,11 @@ export class Sim {
   swarmActive = true;
   private nextId = 1;
 
-  constructor(readonly seed: number, readonly powers: SwarmPowers = DIFFICULTIES.normal) {
-    const map = generateMap(seed, powers.nests);
+  constructor(
+    readonly seed: number, readonly powers: SwarmPowers = DIFFICULTIES.normal,
+    readonly topology: Topology = "disc", readonly size: MapSize = "standard",
+  ) {
+    const map = generateMap(seed, powers.nests, topology, size);
     this.systems = map.systems;
     this.home = map.home;
     this.rng = mulberry32(seed ^ 0x5eed);

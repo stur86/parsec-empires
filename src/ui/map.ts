@@ -1,9 +1,11 @@
 import { DT, HUMAN, legs, NEUTRAL, SWARM, type Side, type Trip } from "../sim/rules";
+import type { StarSystem } from "../sim/map";
 import type { ObservedFleet, Projection, CommandView } from "../sim/view";
 import { COLORS, factionColor, fit, FONT } from "./theme";
 
 /** Vertical squash of the sector plane: the slight tilt of the display. */
 const TILT = 0.62;
+const MIN_ZOOM = 12;
 /** Direction from Command along which the rings are labelled. */
 const BEARING = -0.3;
 
@@ -36,6 +38,9 @@ export class MapRenderer {
   zoom = 40;
   camX = 0;
   camY = 0;
+  /** Middle of the sector, and how far the camera may go from it. */
+  private middle: Place = { x: 0, y: 0 };
+  private reach: Place = { x: 0, y: 0 };
   private w = 0;
   private h = 0;
   private tick = -1;
@@ -44,13 +49,27 @@ export class MapRenderer {
 
   constructor(private readonly canvas: HTMLCanvasElement) {}
 
-  reset(radius: number): void {
+  /** Shows the whole sector, or as much as fits with Command clear of the side panels. */
+  reset(systems: readonly StarSystem[], home: number): void {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
-    this.zoom = Math.max(18, Math.min(w / (2 * radius + 7), h / ((2 * radius + 3) * TILT)));
+    const span = (v: number[]) => {
+      const [low, high] = [Math.min(...v), Math.max(...v)];
+      return [(low + high) / 2, (high - low) / 2 + 1];
+    };
+    const [x, rx] = span(systems.map((s) => s.x));
+    const [y, ry] = span(systems.map((s) => s.y));
+    this.middle = { x, y };
+    this.reach = { x: rx + 1, y: ry + 1 };
+    this.zoom = Math.max(MIN_ZOOM, Math.min(w / (2 * rx + 7), h / ((2 * ry + 3) * TILT)));
     // Offset from the report panel.
-    this.camX = w > 1000 ? 1.4 : 0;
-    this.camY = 0.4;
+    this.camX = x + (w > 1000 ? 1.4 : 0);
+    this.camY = y + 0.4;
+    const [left, right] = [350, w - 420];
+    if (left < right) {
+      const [hx] = this.toScreen(systems[home].x, 0);
+      this.camX += (hx - Math.max(left, Math.min(right, hx))) / this.zoom;
+    }
     this.tick = -1;
     this.now.clear();
     this.before.clear();
@@ -64,13 +83,14 @@ export class MapRenderer {
   }
 
   pan(dx: number, dy: number): void {
-    const limit = (v: number) => Math.max(-12, Math.min(12, v));
-    this.camX = limit(this.camX - dx / this.zoom);
-    this.camY = limit(this.camY - dy / (this.zoom * TILT));
+    const limit = (v: number, k: "x" | "y") =>
+      Math.max(this.middle[k] - this.reach[k], Math.min(this.middle[k] + this.reach[k], v));
+    this.camX = limit(this.camX - dx / this.zoom, "x");
+    this.camY = limit(this.camY - dy / (this.zoom * TILT), "y");
   }
 
   zoomAt(px: number, py: number, factor: number): void {
-    const next = Math.max(18, Math.min(150, this.zoom * factor));
+    const next = Math.max(MIN_ZOOM, Math.min(150, this.zoom * factor));
     const dx = px - this.canvas.clientWidth / 2;
     const dy = (py - this.canvas.clientHeight / 2) / TILT;
     this.camX += dx / this.zoom - dx / next;
@@ -98,7 +118,7 @@ export class MapRenderer {
     this.w = w;
     this.h = h;
     this.track(scene.view);
-    this.rings(ctx);
+    this.rings(ctx, scene.view);
     this.links(ctx, scene);
     this.relays(ctx, scene);
     this.signals(ctx, scene);
@@ -115,19 +135,22 @@ export class MapRenderer {
     this.tick = view.tick;
   }
 
-  private rings(ctx: CanvasRenderingContext2D): void {
-    const [cx, cy] = this.toScreen(0, 0);
+  private rings(ctx: CanvasRenderingContext2D, view: CommandView): void {
+    const home = view.systems[view.home];
+    const [cx, cy] = this.toScreen(home.x, home.y);
+    const last = Math.ceil(Math.max(...view.systems.map((s) => s.dist)));
     ctx.lineWidth = 1;
     ctx.font = `10px ${FONT}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    for (let r = 1; r <= 12; r++) {
+    for (let r = 1; r <= last; r++) {
       const major = r % 5 === 0;
       ctx.strokeStyle = `rgba(255, 255, 255, ${major ? 0.38 : 0.17})`;
       ctx.setLineDash(major ? [7, 5] : [3, 6]);
       ctx.beginPath();
       ctx.ellipse(cx, cy, r * this.zoom, r * this.zoom * TILT, 0, 0, Math.PI * 2);
       ctx.stroke();
+      if (!major && this.zoom < 34) continue;
       // Labels climb a fixed bearing so they never crowd each other.
       const x = cx + Math.cos(BEARING) * r * this.zoom;
       const y = cy + Math.sin(BEARING) * r * this.zoom * TILT;

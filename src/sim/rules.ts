@@ -12,23 +12,62 @@ export const SWARM = 2;
 export type Owner = 0 | 1 | 2;
 export type Side = 1 | 2;
 
+/** Shapes of the sector. */
+export const TOPOLOGIES = ["disc", "ring", "holes", "clusters", "triangle", "midway"] as const;
+export type Topology = (typeof TOPOLOGIES)[number];
+
+/** Area and number of systems, relative to the smallest map. */
+export const MAP_SIZES = { standard: 1, large: 1.6, huge: 2.4 };
+export type MapSize = keyof typeof MAP_SIZES;
+
+/** What a generated sector must satisfy, so that no region is cut off. */
+export interface Layout {
+  systems: number;
+  /** Rounds of moving systems apart. */
+  evenness: number;
+  /** Longest route from Command, relative to the straight line. */
+  detourFromCommand: number;
+  /** The same between any two systems that are close to each other. */
+  detourNearby: number;
+  /** Widest angle around Command without a system in jump range, degrees. */
+  blindAngle: number;
+  /** Relative density of systems on bigger maps, where corridors are no wider. */
+  thinning?: number;
+}
+
 /** Years per simulation tick. */
 export const DT = 0.05;
 
 export const RULES = {
-  systems: 26,
-  sectorRadius: 11,
   minSeparation: 2.1,
   /** Farthest a fleet can travel in one jump. */
   jumpRange: 5,
-  /** What a generated sector must satisfy, so that no region is cut off. */
   layout: {
-    /** Longest route from Command, relative to the straight line. */
-    detourFromCommand: 1.4,
-    /** The same between any two systems that are close to each other. */
-    detourNearby: 2.2,
-    /** Widest angle around Command without a system in jump range, degrees. */
-    blindAngle: 150,
+    disc: { systems: 26, evenness: 1, detourFromCommand: 1.4, detourNearby: 2.2, blindAngle: 150 },
+    ring: { systems: 18, evenness: 2, detourFromCommand: 2, detourNearby: 2.2, blindAngle: 230 },
+    holes: { systems: 28, evenness: 3, detourFromCommand: 1.8, detourNearby: 2.2, blindAngle: 150 },
+    clusters: {
+      systems: 19, evenness: 3, detourFromCommand: 1.6, detourNearby: 2.6, blindAngle: 150, thinning: 0.85,
+    },
+    triangle: {
+      systems: 21, evenness: 3, detourFromCommand: 1.6, detourNearby: 2.6, blindAngle: 180, thinning: 0.85,
+    },
+    midway: {
+      systems: 17, evenness: 3, detourFromCommand: 1.6, detourNearby: 2.6, blindAngle: 180, thinning: 0.85,
+    },
+  } satisfies Record<Topology, Layout> as Record<Topology, Layout>,
+  /** Measures of the shapes in light years, for the smallest map. */
+  shape: {
+    disc: 11,
+    /** Gaps wider than a jump, so that ships must go around. */
+    ring: { inner: 4.5, outer: 9 },
+    holes: { radius: 12, count: 3, hole: 3.1, passage: 2.8 },
+    /** Two discs, mirrored around the middle, joined by one or two bent corridors. */
+    clusters: { x: 6, y: 4, radius: 4.3, width: 2.6, bend: 5 },
+    /** Three discs, each this far from the middle, joined by straight corridors. */
+    triangle: { distance: 8, radius: 3.6, width: 2.6 },
+    /** Three discs in a row, joined by straight corridors. No nest starts in the central one. */
+    midway: { distance: 10.4, radius: 3.2, central: 4, width: 2.6 },
   },
   /** Speed of human fleets, as a fraction of light speed. */
   humanSpeed: 0.6,

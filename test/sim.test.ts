@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { razer, router, strategist } from "../src/sim/bots";
 import { distance, generateMap, routes, wellConnected } from "../src/sim/map";
 import { HOME_NAMES, NAMES } from "../src/sim/names";
-import { advance, DIFFICULTIES, DT, HUMAN, lightTicks, NEUTRAL, RULES, settle, SWARM, type Garrison } from "../src/sim/rules";
+import { advance, DIFFICULTIES, DT, HUMAN, lightTicks, NEUTRAL, RULES, settle, SWARM, TOPOLOGIES, type Garrison } from "../src/sim/rules";
 import { Sim } from "../src/sim/sim";
 import { CommandView } from "../src/sim/view";
 import { chartScale } from "../src/ui/chart";
@@ -12,17 +12,63 @@ const run = (sim: Sim, years: number) => {
 };
 
 describe("map", () => {
-  test("is deterministic, connected and centred on Command", () => {
-    for (let seed = 1; seed < 40; seed++) {
-      const m = generateMap(seed);
-      expect(m).toEqual(generateMap(seed));
-      expect(m.systems).toHaveLength(RULES.systems);
+  test.each([...TOPOLOGIES])("is deterministic and connected, %s", (topology) => {
+    const layout = RULES.layout[topology];
+    for (let seed = 1; seed < (topology === "disc" ? 40 : 15); seed++) {
+      const m = generateMap(seed, 1, topology);
+      expect(m).toEqual(generateMap(seed, 1, topology));
+      expect(m.systems).toHaveLength(layout.systems);
       expect(m.systems[0].dist).toBe(0);
       routes(m.systems)[0].forEach((r, i) => {
-        if (i) expect(r / m.systems[i].dist).toBeLessThanOrEqual(RULES.layout.detourFromCommand);
+        if (i) expect(r / m.systems[i].dist).toBeLessThanOrEqual(layout.detourFromCommand);
       });
-      expect(new Set(m.systems.map((s) => s.name)).size).toBe(RULES.systems);
+      expect(new Set(m.systems.map((s) => s.name)).size).toBe(layout.systems);
       expect(HOME_NAMES).toContain(m.systems[0].name);
+    }
+  });
+
+  test("keeps the middle of a ring empty, so ships go around while light goes across", () => {
+    for (let seed = 1; seed < 15; seed++) {
+      const { systems, nests } = generateMap(seed, 1, "ring");
+      for (const s of systems) expect(Math.hypot(s.x, s.y)).toBeGreaterThanOrEqual(RULES.shape.ring.inner);
+      expect(routes(systems)[0][nests[0]] / systems[nests[0]].dist).toBeGreaterThan(1.2);
+    }
+  });
+
+  test.each(["large", "huge"] as const)("has more systems when %s, still connected", (size) => {
+    for (const topology of TOPOLOGIES) {
+      const small = generateMap(1, 1, topology);
+      const m = generateMap(1, 1, topology, size);
+      expect(m.systems.length).toBeGreaterThan(small.systems.length * 1.3);
+      expect(Math.max(...routes(m.systems)[0])).toBeLessThan(Infinity);
+      expect(new Set(m.systems.map((s) => s.name)).size).toBe(m.systems.length);
+    }
+  });
+
+  test("starts midway with an empty centre, however many nests there are", () => {
+    for (let seed = 1; seed < 10; seed++) {
+      const { systems, nests } = generateMap(seed, 3, "midway");
+      const side = Math.sign(systems[0].x);
+      for (const n of nests) expect(systems[n].x * -side).toBeGreaterThan(RULES.shape.midway.central);
+    }
+  });
+
+  test("gives each corner of a triangle to Command or a nest, when there are two", () => {
+    for (let seed = 1; seed < 10; seed++) {
+      const { systems, nests } = generateMap(seed, 2, "triangle");
+      const [a, b, c] = [0, ...nests].map((i) => systems[i]);
+      for (const d of [distance(a, b), distance(b, c), distance(a, c)])
+        expect(d).toBeGreaterThan(2 * RULES.shape.triangle.radius);
+    }
+  });
+
+  test("keeps nests out of Command's cluster", () => {
+    for (let seed = 1; seed < 15; seed++) {
+      const { systems, nests } = generateMap(seed, 3, "clusters");
+      for (const n of nests) {
+        expect(Math.sign(systems[n].x)).toBe(-Math.sign(systems[0].x));
+        expect(systems[n].near).not.toContain(0);
+      }
     }
   });
 
@@ -120,15 +166,15 @@ describe("light speed", () => {
     expect(sim.issue(0, { kind: "send", to: far.id, fraction: 0.5 })).toBeNull();
   });
 
-  test("an observed fleet lies on the past light cone and never moves back", () => {
-    const sim = new Sim(8);
+  test.each([...TOPOLOGIES])("an observed fleet lies on the past light cone and never moves back, %s", (topology) => {
+    const sim = new Sim(8, DIFFICULTIES.normal, topology);
     const view = new CommandView(sim);
     const last = new Map<number, number>();
     let checked = 0;
     for (let i = 0; i < 80 / DT; i++) {
       sim.step();
       for (const f of view.fleets()) {
-        expect(f.age).toBeCloseTo(Math.hypot(f.x, f.y), 3);
+        expect(f.age).toBeCloseTo(distance(f, sim.systems[sim.home]), 3);
         const done = distance(f, sim.systems[f.from]);
         expect(done).toBeGreaterThanOrEqual((last.get(f.id) ?? 0) - 1e-3);
         last.set(f.id, done);

@@ -13,11 +13,14 @@ bun test
 bun run typecheck
 ```
 
-`?seed=7&swarm=hard` in the address picks a sector and a difficulty. `&auto` lets a bot play.
-The seed can also be set under New Game, Advanced Settings.
+`?seed=7&swarm=hard&map=ring` in the address picks a sector, a difficulty and a map type (`disc`, `ring`,
+`holes`, `clusters`, `triangle` or `midway`). `&size=large` or `&size=huge` makes it bigger, and `&auto` lets a bot play.
 
 ## Rules
 
+- There are six map types: a disc, a ring, a disc with starless holes, two clusters joined by one or two corridors,
+  a triangle of clusters, and midway: three clusters in a row, where the big central one starts empty.
+  Light crosses the gaps in a straight line; ships have to go around.
 - Systems spawn ships at a fixed rate up to capacity. Empty ones go to whoever arrives.
 - Fleets jump up to 5 LY: human ones at 0.6c, swarm ones slower.
 - In battle, each side loses ships in proportion to the other's numbers. The survivor takes the system.
@@ -56,7 +59,7 @@ the swarm does something not yet seen. The tests check both.
 
 `bun run balance [games] [variants,...] [bots,...]` plays many sectors in
 parallel. A variant is a difficulty with optional changes, such as
-`hard+growth=1.1+nests=2`. The difficulties are in `DIFFICULTIES` in
+`hard+growth=1.1+nests=2` or `hard+map=ring+size=large`. The difficulties are in `DIFFICULTIES` in
 `src/sim/rules.ts`.
 
 Wins over 60 sectors:
@@ -67,3 +70,16 @@ Wins over 60 sectors:
 | `casual` | 100% | 90% | 60% | 22% | The same, but looks in every five years |
 | `naive` | 0% | 0% | 0% | 0% | Treats old news as current, never defends |
 | `passive` | 0% | 0% | 0% | 0% | Does nothing |
+
+Those are for the standard disc. The `router` bot, which sends reserves along whole routes, on other maps
+(over 60 sectors for the first three, 30 for the rest; a game counts as undecided after 400 years):
+
+| Map | Normal | Hard | Median length of a win on Normal |
+| --- | --- | --- | --- |
+| `ring` | 85% | 70% | 204 years |
+| `holes` | 100% | 100% | 144 years |
+| `clusters` | 90% | 83% | 223 years |
+| `triangle` | 97% | 77% | 201 years |
+| `midway` | 93% | 83% | 291 years |
+| `disc`, large | 100% | | 154 years |
+| `disc`, huge | 100% | | 199 years |

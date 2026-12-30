@@ -1,7 +1,7 @@
 import { strategist } from "./sim/bots";
 import {
-  DIFFICULTIES, DT, HUMAN, NEUTRAL, passable, RULES, SWARM,
-  type Difficulty, type Garrison, type Policy, type SwarmPowers, type Trip,
+  DIFFICULTIES, DT, HUMAN, MAP_SIZES, NEUTRAL, passable, RULES, SWARM, TOPOLOGIES,
+  type Difficulty, type Garrison, type MapSize, type Policy, type SwarmPowers, type Topology, type Trip,
 } from "./sim/rules";
 import { Sim, type SimEvent, type Task } from "./sim/sim";
 import { CommandView } from "./sim/view";
@@ -31,6 +31,9 @@ let resumeSpeed = 0.5;
 let fraction = 0.5;
 /** For the next game; the one being played keeps its own in `sim.powers`. */
 let powers: SwarmPowers = { ...DIFFICULTIES.normal };
+/** Also for the next game. */
+let mapType: Topology | "random" = "disc";
+let mapSize: MapSize = "standard";
 /** What a drag or right-click on the map gives. */
 const ORDER_TYPES = ["instant", "standing"] as const;
 type OrderType = (typeof ORDER_TYPES)[number];
@@ -40,6 +43,8 @@ let hovered: number | null = null;
 let aim: Aim | null = null;
 /** The trip that a right-click would order. */
 let preview: { from: number; trip: Trip } | null = null;
+/** How far to project, in years: at least until an order sent now has reached every system. */
+let horizon = FUTURE_YEARS;
 let over = false;
 /** False on the title screen. */
 let started = false;
@@ -51,8 +56,10 @@ let pendingTime = 0;
 
 function newGame(nextSeed: number): void {
   seed = nextSeed;
-  sim = new Sim(seed, { ...powers });
+  const topology = mapType === "random" ? TOPOLOGIES[Math.floor(Math.random() * TOPOLOGIES.length)] : mapType;
+  sim = new Sim(seed, { ...powers }, topology, mapSize);
   view = new CommandView(sim);
+  horizon = Math.max(FUTURE_YEARS, Math.ceil(Math.max(...view.systems.map((s) => s.dist))) + 3);
   over = false;
   setOrderType("instant");
   selected = view.home;
@@ -60,7 +67,8 @@ function newGame(nextSeed: number): void {
   pendingTime = heardTick = 0;
   $("difficulty").textContent = difficultyName(sim.powers);
   $("difficulty").title = describePowers(sim.powers);
-  map.reset(RULES.sectorRadius);
+  $("map-name").textContent = mapName(topology, mapSize);
+  map.reset(sim.systems, sim.home);
   setSpeed(0);
   refresh();
 }
@@ -68,9 +76,25 @@ function newGame(nextSeed: number): void {
 function startGame(nextSeed: number): void {
   newGame(nextSeed);
   started = true;
-  history.replaceState(null, "", `?seed=${seed}&swarm=${encodePowers(powers)}${AUTOPLAY ? "&auto" : ""}`);
+  history.replaceState(null, "", `?seed=${seed}&swarm=${encodePowers(powers)}` +
+    `${sim.topology === "disc" ? "" : `&map=${sim.topology}`}` +
+    `${sim.size === "standard" ? "" : `&size=${sim.size}`}${AUTOPLAY ? "&auto" : ""}`);
   document.body.classList.remove("title-screen");
   closeOverlay(0.5);
+}
+
+const capitalize = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+const mapName = (type: Topology, size: MapSize) =>
+  capitalize(type) + (size === "standard" ? "" : `, ${size}`);
+
+function setMap(type: Topology | "random", size: MapSize): void {
+  mapType = type;
+  mapSize = size;
+  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-map]"))
+    b.setAttribute("aria-pressed", String(b.dataset.map === type));
+  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-size]"))
+    b.setAttribute("aria-pressed", String(b.dataset.size === size));
 }
 
 // Powers are kept in the address, so that a sector can be shared or reloaded.
@@ -82,7 +106,7 @@ const presetOf = (p: SwarmPowers) =>
 
 function difficultyName(p: SwarmPowers): string {
   const d = presetOf(p);
-  return d ? d[0].toUpperCase() + d.slice(1) : "Custom";
+  return d ? capitalize(d) : "Custom";
 }
 
 const describePowers = (p: SwarmPowers) =>
@@ -107,9 +131,12 @@ function decodePowers(text: string | null): SwarmPowers {
   return { growth, speed, thinkEvery, nests, battle };
 }
 
-/** A shared or reloaded address names a sector, and the swarm's powers in it. */
+/** A shared or reloaded address names a sector, its map, and the swarm's powers in it. */
 const linkedSeed = Number(new URLSearchParams(location.search).get("seed")) || 0;
 const linkedPowers = decodePowers(new URLSearchParams(location.search).get("swarm"));
+const linkedMap = TOPOLOGIES.find((t) => t === new URLSearchParams(location.search).get("map")) ?? "disc";
+const linkedSize = (Object.keys(MAP_SIZES) as MapSize[])
+  .find((s) => s === new URLSearchParams(location.search).get("size")) ?? "standard";
 
 function setPowers(p: SwarmPowers): void {
   powers = { ...p };
@@ -224,7 +251,7 @@ function setOrderType(type: OrderType): void {
 }
 
 const canSend = (from: number, to: number) =>
-  from !== to && view.commandable(view.project(FUTURE_YEARS), from);
+  from !== to && view.commandable(view.project(horizon), from);
 
 // ------------------------------------------------------------------ panels
 
@@ -239,7 +266,7 @@ function describe(g: Garrison): string {
 }
 
 function refresh(): void {
-  const p = view.project(FUTURE_YEARS);
+  const p = view.project(horizon);
   $("year").textContent = year(view.time);
   const owners = view.systems.map((s) => view.known(s.id).owner);
   const count = (o: number) => owners.filter((x) => x === o).length;
@@ -257,7 +284,7 @@ function refresh(): void {
 }
 
 function refreshReport(id: number): void {
-  const p = view.project(FUTURE_YEARS);
+  const p = view.project(horizon);
   const s = view.systems[id];
   const seen = view.known(id);
   $("r-name").textContent = s.name;
@@ -280,6 +307,7 @@ function refreshReport(id: number): void {
     knownTick: p.start[id],
     at: (t) => view.past(id, t) ?? view.expected(p, id, t),
     capacity: s.capacity,
+    orderTick: id === view.home ? undefined : view.tick + Math.round(view.schedule(id, id).exec / DT),
   });
 
   const until = (tick: number) => `${((tick - view.tick) * DT).toFixed(1)} yr`;
@@ -409,7 +437,7 @@ function showTip(text: string | null, x: number, y: number): void {
 
 /** What an order sent this instant would set in motion, and when. */
 function forecast(from: number, trip: Trip): string {
-  const p = view.project(FUTURE_YEARS);
+  const p = view.project(horizon);
   const plan = view.schedule(from, trip);
   const { to } = trip;
   const names = plan.stops.slice(0, -1).map((s) => view.systems[s.id].name);
@@ -457,7 +485,7 @@ canvas.addEventListener("pointermove", (e) => {
     const dx = e.clientX - drag.x;
     const dy = e.clientY - drag.y;
     if (!drag.moved && Math.hypot(dx, dy) < 6) return;
-    if (!drag.moved && drag.from !== null && view.commandable(view.project(FUTURE_YEARS), drag.from))
+    if (!drag.moved && drag.from !== null && view.commandable(view.project(horizon), drag.from))
       select(drag.from);
     drag.moved = true;
     if (drag.from === null) {
@@ -466,7 +494,7 @@ canvas.addEventListener("pointermove", (e) => {
       drag.y = e.clientY;
       return;
     }
-    if (!view.commandable(view.project(FUTURE_YEARS), drag.from)) return;
+    if (!view.commandable(view.project(horizon), drag.from)) return;
     const trip = hovered !== null && canSend(drag.from, hovered) ? view.route(drag.from, hovered) : null;
     aim = { from: drag.from, x: e.clientX, y: e.clientY, trip };
     showTip(trip && forecast(drag.from, trip), e.clientX, e.clientY);
@@ -594,10 +622,16 @@ for (const k of POWER_KEYS)
   for (const b of powerButtons(k))
     b.onclick = () => setPowers({ ...powers, [k]: Number(b.dataset.value) });
 
+for (const b of document.querySelectorAll<HTMLButtonElement>("[data-map]"))
+  b.onclick = () => setMap(b.dataset.map as Topology | "random", mapSize);
+for (const b of document.querySelectorAll<HTMLButtonElement>("[data-size]"))
+  b.onclick = () => setMap(mapType, b.dataset.size as MapSize);
+
 $("menu").onclick = openMenu;
 $("m-continue").onclick = () => closeOverlay(menuSpeed);
 $("m-linked").onclick = () => {
   setPowers(linkedPowers);
+  setMap(linkedMap, linkedSize);
   startGame(linkedSeed);
 };
 $("m-new").onclick = $("e-new").onclick = () => showPage("new");
@@ -611,6 +645,7 @@ seedInput.addEventListener("keydown", (e) => {
 $("n-start").onclick = () => startGame(Number(seedInput.value) || randomSeed());
 $("e-again").onclick = () => {
   setPowers(sim.powers);
+  setMap(sim.topology, sim.size);
   startGame(seed);
 };
 for (const b of document.querySelectorAll<HTMLButtonElement>("[data-back]"))
@@ -645,7 +680,7 @@ function frame(now: number): void {
     refresh();
   }
   map.draw({
-    view, projection: view.project(FUTURE_YEARS), time: view.time + pendingTime,
+    view, projection: view.project(horizon), time: view.time + pendingTime,
     selected, hovered, aim, preview,
   });
   requestAnimationFrame(frame);
@@ -654,7 +689,9 @@ function frame(now: number): void {
 if (AUTOPLAY) document.querySelector("#sector h1")!.append(" (bot playing)");
 setFraction(0.5);
 setPowers(linkedPowers);
-$("m-linked").textContent = `Play Sector ${linkedSeed} (${difficultyName(linkedPowers)})`;
+setMap(linkedMap, linkedSize);
+$("m-linked").textContent = `Play Sector ${linkedSeed} (${difficultyName(linkedPowers)}` +
+  `${linkedMap === "disc" && linkedSize === "standard" ? "" : `, ${mapName(linkedMap, linkedSize)}`})`;
 newGame(linkedSeed || randomSeed());
 showSound();
 startLogo($("logo"));
