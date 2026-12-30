@@ -45,6 +45,9 @@ bun run typecheck
 | `src/sim/sim.ts` | Actual state, history, fleets, orders in transit |
 | `src/sim/nebula.ts` | Nebulas, and how they slow the jumps through them |
 | `src/sim/swarm.ts` | The enemy |
+| `src/sim/server.ts` | Runs a match and its clock, takes orders, tells the player what their Command can see |
+| `src/sim/client.ts` | One player's record of the match, built from the server's updates |
+| `src/sim/protocol.ts` | The messages between the two |
 | `src/sim/view.ts` | `CommandView`: what Command can see, and projections |
 | `src/sim/bots.ts` | Bots for balancing |
 | `src/ui/`, `src/main.ts` | Map, charts, panels, sound, input |
@@ -54,7 +57,10 @@ bun run typecheck
 | `public/menu.mp3` | Menu music |
 | `public/music.mp3` | Game music, padded for looping (see `src/ui/sound.ts`) |
 
-The interface and the bots read the simulation only through `CommandView`.
+The interface and the bots read the match only through `CommandView`. In the game it reads from a `Client`,
+which never receives what its player cannot know yet. Every update holds the whole visible picture, plus the
+history since the last tick the client confirmed, and the client repeats its orders until they are confirmed.
+So lost, repeated or late messages do no lasting harm.
 Projections apply the same rules to known information, so they are exact unless
 the swarm does something not yet seen. The tests check both.
 

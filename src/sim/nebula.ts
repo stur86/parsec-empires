@@ -95,3 +95,14 @@ export function generateNebulas(seed: number, systems: readonly StarSystem[], le
   }
   return all;
 }
+
+/** Looks up the way between two systems, working each out once. */
+export function laneTable(systems: readonly StarSystem[], lobes: readonly Lobe[]): (from: number, to: number) => Lane {
+  const lanes = new Map<number, Lane>();
+  return (from, to) => {
+    const key = from * systems.length + to;
+    let lane = lanes.get(key);
+    if (!lane) lanes.set(key, lane = laneBetween(systems[from], systems[to], lobes));
+    return lane;
+  };
+}

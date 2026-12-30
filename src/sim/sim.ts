@@ -1,5 +1,5 @@
 import { generateMap, mulberry32, type StarSystem } from "./map";
-import { generateNebulas, laneBetween, type Lane, type Lobe } from "./nebula";
+import { generateNebulas, laneTable, type Lane, type Lobe } from "./nebula";
 import {
   advance, detachment, DIFFICULTIES, DT, HUMAN, land, legs, lightTicks, NEUTRAL, raze, RULES, settle, surplus, SWARM,
   travelTicks, type Garrison, type Owner, type Policy, type Side,
@@ -57,6 +57,21 @@ export interface History {
   policy: (Policy | null)[];
 }
 
+/** Ticks until an order arrives. At least one, so that history already recorded never changes. */
+export const orderTicks = (s: StarSystem): number => Math.max(1, lightTicks(s.dist));
+
+/** Whether an order makes sense, as far as the map goes. */
+export function validOrder(map: { systems: readonly StarSystem[]; home: number }, from: number, task: Task): boolean {
+  if (task.kind === "raze") return from !== map.home;
+  const trip = task.kind === "send" ? task : task.policy;
+  if (trip) {
+    const stops = legs(trip);
+    if (!stops.every((to, k) => map.systems[k ? stops[k - 1] : from].near.includes(to))) return false;
+  }
+  if (task.kind === "send") return task.fraction > 0 && task.fraction <= 1;
+  return !task.policy || (task.policy.keep >= 0 && task.policy.keep < 1);
+}
+
 /**
  * What is really going on. The interface and the bots must not read this:
  * they go through CommandView, which applies the light delay.
@@ -65,7 +80,8 @@ export class Sim {
   readonly systems: StarSystem[];
   readonly home: number;
   readonly nebulas: readonly Lobe[];
-  private readonly lanes = new Map<number, Lane>();
+  /** The way between two systems. */
+  readonly lane: (from: number, to: number) => Lane;
   readonly rng: () => number;
   readonly state: Garrison[];
   readonly policies: (Policy | null)[];
@@ -91,6 +107,7 @@ export class Sim {
     this.systems = map.systems;
     this.home = map.home;
     this.nebulas = generateNebulas(seed, map.systems, nebulaLevel);
+    this.lane = laneTable(map.systems, this.nebulas);
     this.rng = mulberry32(seed ^ 0x5eed);
     this.state = map.systems.map(() => ({ owner: NEUTRAL, human: 0, swarm: 0, razed: 0 }));
     this.policies = map.systems.map(() => null);
@@ -105,33 +122,15 @@ export class Sim {
     return this.tick * DT;
   }
 
-  /** The way between two systems. */
-  lane(from: number, to: number): Lane {
-    const key = from * this.systems.length + to;
-    let lane = this.lanes.get(key);
-    if (!lane) this.lanes.set(key, lane = laneBetween(this.systems[from], this.systems[to], this.nebulas));
-    return lane;
-  }
-
   /** Sends an order from Command. It cannot be recalled. */
   issue(from: number, task: Task): Order | null {
-    if (task.kind === "raze" && from === this.home) return null;
-    const trip = task.kind === "send" ? task : task.kind === "standing" ? task.policy : null;
-    if (trip && !this.connected(from, legs(trip))) return null;
-    if (task.kind === "send" && !(task.fraction > 0 && task.fraction <= 1)) return null;
-    if (task.kind === "standing" && task.policy && !(task.policy.keep >= 0 && task.policy.keep < 1))
-      return null;
+    if (!validOrder(this, from, task)) return null;
     const order: Order = {
       id: this.nextId++, from, task, issueTick: this.tick,
-      // At least one tick, so that history already recorded never changes.
-      execTick: this.tick + Math.max(1, lightTicks(this.systems[from].dist)),
+      execTick: this.tick + orderTicks(this.systems[from]),
     };
     this.orders.push(order);
     return order;
-  }
-
-  private connected(from: number, stops: number[]): boolean {
-    return stops.every((to, k) => this.systems[k ? stops[k - 1] : from].near.includes(to));
   }
 
   launch(side: Side, from: number, trip: Trip | number, fraction: number): Fleet | null {

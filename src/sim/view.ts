@@ -1,10 +1,11 @@
 import { distance, routes, type StarSystem } from "./map";
 import {
-  advance, detachment, DT, HUMAN, land, legs, lightTicks, raze, RULES, settle, surplus, SWARM,
-  travelTicks, type Garrison, type Policy, type Side, type Trip,
+  advance, detachment, DT, HUMAN, land, legs, raze, RULES, settle, surplus, SWARM,
+  travelTicks, type Garrison, type Policy, type Side, type SwarmPowers, type Trip,
 } from "./rules";
-import { progress, type Lobe } from "./nebula";
-import type { Fleet, History, Order, Sim, SimEvent, Task } from "./sim";
+import { progress, type Lane, type Lobe } from "./nebula";
+import { delays } from "./protocol";
+import type { Fleet, History, Order, SimEvent, Task } from "./sim";
 
 export interface ObservedFleet extends Fleet {
   /** Where the light now reaching Command shows it. */
@@ -24,9 +25,26 @@ export interface Projection {
   endTick: number;
 }
 
+/** What a view is drawn from: a player's Client, or the Sim itself on the server, for bots and in tests. */
+export interface Source {
+  readonly systems: readonly StarSystem[];
+  readonly home: number;
+  readonly nebulas: readonly Lobe[];
+  readonly powers: SwarmPowers;
+  readonly tick: number;
+  readonly history: readonly History[];
+  readonly totals: { human: readonly number[]; swarm: readonly number[] };
+  readonly fleets: readonly Fleet[];
+  readonly landed: readonly Fleet[];
+  readonly orders: readonly Order[];
+  readonly events: readonly SimEvent[];
+  lane(from: number, to: number): Lane;
+  issue(from: number, task: Task): Order | null;
+}
+
 /**
- * Everything Command can know at this moment: the truth, cut off at the past
- * light cone, plus its own orders. Players reach the simulation only through this.
+ * Everything Command can know at this moment: the record, cut off at the past
+ * light cone, plus its own orders. Players reach the match only through this.
  */
 export class CommandView {
   private cache: { key: string; value: Projection } | null = null;
@@ -35,39 +53,39 @@ export class CommandView {
   /** Cost of the fastest route between every two systems. */
   private costs: number[][];
 
-  constructor(private readonly sim: Sim) {
-    this.delay = sim.systems.map((s) => lightTicks(s.dist));
+  constructor(private readonly record: Source) {
+    this.delay = delays(record.systems);
     this.maxDelay = Math.max(...this.delay);
-    this.costs = routes(sim.systems, (a, b) => (a === b ? 0 : sim.lane(a.id, b.id).cost));
+    this.costs = routes(record.systems, (a, b) => (a === b ? 0 : record.lane(a.id, b.id).cost));
   }
 
   get tick(): number {
-    return this.sim.tick;
+    return this.record.tick;
   }
   get time(): number {
-    return this.sim.time;
+    return this.tick * DT;
   }
   get systems(): readonly StarSystem[] {
-    return this.sim.systems;
+    return this.record.systems;
   }
   get home(): number {
-    return this.sim.home;
+    return this.record.home;
   }
   get nebulas(): readonly Lobe[] {
-    return this.sim.nebulas;
+    return this.record.nebulas;
   }
 
   /** Where a fleet is at a tick of its flight. */
   position(f: Fleet, tick: number): { x: number; y: number } {
     const a = this.systems[f.from];
     const b = this.systems[f.to];
-    const u = progress(this.sim.lane(f.from, f.to), (tick - f.departTick) / (f.arriveTick - f.departTick));
+    const u = progress(this.record.lane(f.from, f.to), (tick - f.departTick) / (f.arriveTick - f.departTick));
     return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
   }
 
   /** Latest tick of system `i` whose light has arrived. Negative: none yet. */
   knownTick(i: number): number {
-    return this.sim.tick - this.delay[i];
+    return this.record.tick - this.delay[i];
   }
 
   /**
@@ -80,7 +98,7 @@ export class CommandView {
 
   /** Standing order of system `i` as last seen. */
   knownPolicy(i: number): Policy | null {
-    return this.sim.history[i].policy[Math.max(0, this.knownTick(i))];
+    return this.record.history[i].policy[Math.max(0, this.knownTick(i))];
   }
 
   /** The standing order last sent to `i`, else the one seen in force there. */
@@ -98,37 +116,37 @@ export class CommandView {
   }
 
   private at(i: number, t: number): Garrison {
-    const h = this.sim.history[i];
+    const h = this.record.history[i];
     return { owner: h.owner[t], human: h.human[t], swarm: h.swarm[t], razed: h.razed[t] };
   }
 
   /** Total strength at a tick old enough for the whole sector to be seen. */
   pastTotals(tick: number): { human: number; swarm: number } | null {
-    if (tick < 0 || tick > Math.max(0, this.sim.tick - this.maxDelay)) return null;
-    return { human: this.sim.totals.human[tick], swarm: this.sim.totals.swarm[tick] };
+    if (tick < 0 || tick > Math.max(0, this.record.tick - this.maxDelay)) return null;
+    return { human: this.record.totals.human[tick], swarm: this.record.totals.swarm[tick] };
   }
 
   /** Orders whose execution, or failure, has not been seen yet. */
   pendingOrders(): Order[] {
-    return this.sim.orders.filter((o) => o.execTick > this.knownTick(o.from));
+    return this.record.orders.filter((o) => o.execTick > this.knownTick(o.from));
   }
 
   /** Events whose light has reached Command, oldest first by arrival. */
   events(): (SimEvent & { seenTick: number })[] {
-    return this.sim.events
+    return this.record.events
       .map((e) => ({ ...e, seenTick: e.tick + this.delay[e.at] }))
-      .filter((e) => e.seenTick <= this.sim.tick)
+      .filter((e) => e.seenTick <= this.record.tick)
       .sort((a, b) => a.seenTick - b.seenTick);
   }
 
   fleets(): ObservedFleet[] {
     const out: ObservedFleet[] = [];
-    for (const f of [...this.sim.fleets, ...this.sim.landed]) {
+    for (const f of [...this.record.fleets, ...this.record.landed]) {
       if (f.departTick > this.knownTick(f.from) || f.arriveTick <= this.knownTick(f.to)) continue;
       // Light left the fleet at t and got here now: t + distance(position(t), home) = now.
       // Slower than light, so the left side only grows and bisection works.
       let lo = f.departTick;
-      let hi = Math.min(f.arriveTick, this.sim.tick);
+      let hi = Math.min(f.arriveTick, this.record.tick);
       for (let k = 0; k < 24; k++) {
         const mid = (lo + hi) / 2;
         const p = this.position(f, mid);
@@ -159,7 +177,7 @@ export class CommandView {
    * out. The swarm is not assumed to do anything it has not been seen doing.
    */
   project(horizonYears: number): Projection {
-    const endTick = this.sim.tick + Math.round(horizonYears / DT);
+    const endTick = this.record.tick + Math.round(horizonYears / DT);
     const pending = this.pendingOrders();
     const key = `${endTick}/${pending.map((o) => o.id).join()}`;
     if (this.cache?.key === key) return this.cache.value;
@@ -201,7 +219,7 @@ export class CommandView {
       for (let i = 0; i < n; i++) {
         if (t <= start[i]) continue;
         const g = state[i];
-        advance(g, this.systems[i], this.sim.powers, t);
+        advance(g, this.systems[i], this.record.powers, t);
         if (landing?.some((f) => f.to === i))
           for (const f of land(g, landing.filter((f) => f.to === i))) depart(i, f.onward, f.ships, t);
         settle(g);
@@ -243,13 +261,13 @@ export class CommandView {
     }
 
     // Fleets seen to land within the window were in flight for part of it.
-    const flown: Fleet[] = this.sim.landed.filter((f) => f.arriveTick <= this.knownTick(f.to));
+    const flown: Fleet[] = this.record.landed.filter((f) => f.arriveTick <= this.knownTick(f.to));
     flown.push(...fleets);
     const zeros = () => new Array<number>(endTick - first + 1).fill(0);
     const totals = { start: first, human: zeros(), swarm: zeros() };
     // One system at a time, then one fleet at a time: much faster than tick by tick.
     for (let i = 0; i < n; i++) {
-      const past = this.sim.history[i];
+      const past = this.record.history[i];
       const next = series[i];
       for (let t = first; t < start[i]; t++) {
         totals.human[t - first] += past.human[t];
@@ -280,13 +298,13 @@ export class CommandView {
   /** Whether an order sent now is expected to find a human garrison. */
   commandable(p: Projection, i: number): boolean {
     if (this.known(i).owner === HUMAN) return true;
-    return this.expected(p, i, this.sim.tick + this.delay[i]).owner === HUMAN;
+    return this.expected(p, i, this.record.tick + this.delay[i]).owner === HUMAN;
   }
 
   /** The fastest trip between two systems. */
   route(from: number, to: number): Trip {
     const via: number[] = [];
-    const cost = (at: number, next: number) => this.sim.lane(at, next).cost + this.costs[next][to];
+    const cost = (at: number, next: number) => this.record.lane(at, next).cost + this.costs[next][to];
     let at = from;
     while (at !== to) {
       at = this.systems[at].near.reduce((a, b) => (cost(at, b) < cost(at, a) ? b : a));
@@ -296,7 +314,7 @@ export class CommandView {
   }
 
   private legTicks(from: number, to: number): number {
-    return travelTicks(this.sim.lane(from, to).cost, RULES.humanSpeed);
+    return travelTicks(this.record.lane(from, to).cost, RULES.humanSpeed);
   }
 
   send(from: number, trip: Trip | number, fraction: number): Order | null {
@@ -304,7 +322,7 @@ export class CommandView {
   }
 
   issue(from: number, task: Task): Order | null {
-    return this.sim.issue(from, task);
+    return this.record.issue(from, task);
   }
 
   /** Timeline of an order sent now, in years from now. `stops` has the arrival at each system. */
@@ -315,16 +333,16 @@ export class CommandView {
     let lost = 0;
     const stops = (typeof trip === "number" ? [trip] : legs(trip)).map((id) => {
       arrive += this.legTicks(at, id);
-      const lane = this.sim.lane(at, id);
+      const lane = this.record.lane(at, id);
       if (id !== at) lost += (lane.cost - lane.length) / RULES.humanSpeed;
       at = id;
-      return { id, tick: this.sim.tick + arrive };
+      return { id, tick: this.record.tick + arrive };
     });
     return {
       exec: exec * DT,
       arrive: arrive * DT,
       confirm: (arrive + this.delay[at]) * DT,
-      arriveTick: this.sim.tick + arrive,
+      arriveTick: this.record.tick + arrive,
       /** Years that nebulas add. */
       lost,
       stops,

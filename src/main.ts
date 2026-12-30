@@ -3,7 +3,9 @@ import {
   DIFFICULTIES, DT, HUMAN, MAP_SIZES, NEBULAS, NEUTRAL, passable, RULES, SWARM, TOPOLOGIES,
   type Difficulty, type Garrison, type MapSize, type NebulaLevel, type Policy, type SwarmPowers, type Topology, type Trip,
 } from "./sim/rules";
-import { Sim, type SimEvent, type Task } from "./sim/sim";
+import { Client } from "./sim/client";
+import { Server } from "./sim/server";
+import type { SimEvent, Task } from "./sim/sim";
 import { CommandView } from "./sim/view";
 import { Chart, FUTURE_YEARS } from "./ui/chart";
 import { startLogo } from "./ui/logo";
@@ -23,13 +25,14 @@ const sectorChart = new Chart($("sector-chart"), showTip);
 const AUTOPLAY = new URLSearchParams(location.search).has("auto");
 const SPEEDS = [0, 0.5, 1, 2.5];
 
-let sim: Sim;
+/** Runs the match. Only `sync` may talk to it. */
+let server: Server;
+let client: Client;
 let view: CommandView;
 let seed = 0;
-let speed = 0;
 let resumeSpeed = 0.5;
 let fraction = 0.5;
-/** For the next game; the one being played keeps its own in `sim.powers`. */
+/** For the next game; the one being played keeps its own in `client.powers`. */
 let powers: SwarmPowers = { ...DIFFICULTIES.normal };
 /** Also for the next game. */
 let mapType: Topology | "random" = "disc";
@@ -51,36 +54,45 @@ let over = false;
 let started = false;
 /** Speed to go back to when the menu closes. */
 let menuSpeed = 0.5;
-let pendingTime = 0;
 
 // ---------------------------------------------------------------- game flow
 
 function newGame(nextSeed: number): void {
   seed = nextSeed;
   const topology = mapType === "random" ? TOPOLOGIES[Math.floor(Math.random() * TOPOLOGIES.length)] : mapType;
-  sim = new Sim(seed, { ...powers }, topology, mapSize, nebulas);
-  view = new CommandView(sim);
+  server = new Server({ seed, powers: { ...powers }, topology, size: mapSize, nebulas });
+  client = new Client(server.welcome());
+  sync(0);
+  view = new CommandView(client);
   horizon = Math.max(FUTURE_YEARS, Math.ceil(Math.max(...view.systems.map((s) => s.dist))) + 3);
   over = false;
   setOrderType("instant");
   selected = view.home;
   hovered = aim = preview = null;
-  pendingTime = heardTick = 0;
-  $("difficulty").textContent = difficultyName(sim.powers);
-  $("difficulty").title = describePowers(sim.powers);
+  heardTick = 0;
+  $("difficulty").textContent = difficultyName(client.powers);
+  $("difficulty").title = describePowers(client.powers);
   $("map-name").textContent = mapName(topology, mapSize);
-  map.reset(sim.systems, sim.home);
+  map.reset(view.systems, view.home);
   setSpeed(0);
   refresh();
 }
 
+/** Lets the match run for some seconds, and brings the client up to date. */
+function sync(seconds: number): void {
+  server.receive(client.request());
+  server.advance(seconds);
+  client.receive(server.update());
+}
+
 function startGame(nextSeed: number): void {
   newGame(nextSeed);
+  const { topology, size, nebulas: level } = client.settings;
   started = true;
   history.replaceState(null, "", `?seed=${seed}&swarm=${encodePowers(powers)}` +
-    `${sim.topology === "disc" ? "" : `&map=${sim.topology}`}` +
-    `${sim.size === "standard" ? "" : `&size=${sim.size}`}` +
-    `${sim.nebulaLevel === "none" ? "" : `&nebulas=${sim.nebulaLevel}`}${AUTOPLAY ? "&auto" : ""}`);
+    `${topology === "disc" ? "" : `&map=${topology}`}` +
+    `${size === "standard" ? "" : `&size=${size}`}` +
+    `${level === "none" ? "" : `&nebulas=${level}`}${AUTOPLAY ? "&auto" : ""}`);
   document.body.classList.remove("title-screen");
   closeOverlay(0.5);
 }
@@ -195,7 +207,7 @@ const updateMusic = () => setMusic(document.hidden ? null : started && !over ? "
 document.addEventListener("visibilitychange", updateMusic);
 
 function openMenu(): void {
-  menuSpeed = speed;
+  menuSpeed = client.speed;
   drag = aim = preview = null;
   showTip(null, 0, 0);
   setSpeed(0);
@@ -211,7 +223,7 @@ const showSound = () => ($("m-sound").textContent = `Sound: ${isMuted() ? "Off" 
 
 function setSpeed(s: number): void {
   if (s > 0) resumeSpeed = s;
-  speed = s;
+  client.setSpeed(s);
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-speed]"))
     b.setAttribute("aria-pressed", String(Number(b.dataset.speed) === s));
 }
@@ -305,7 +317,7 @@ function refreshReport(id: number): void {
     : year(view.knownTick(id) * DT);
   $("r-seen").textContent = describe(seen);
   $("r-now").textContent = describe(view.expected(p, id, view.tick));
-  const rate = s.rate * (seen.owner === SWARM ? sim.powers.growth : 1);
+  const rate = s.rate * (seen.owner === SWARM ? client.powers.growth : 1);
   const { razed } = view.expected(p, id, view.tick);
   $("r-eco").textContent = `${s.capacity} / ${(razed > view.tick ? 0 : rate).toFixed(1)}/yr`;
   $("r-razed").textContent = razed > view.tick ? `none until ${year(razed * DT)}` : "";
@@ -609,10 +621,10 @@ window.addEventListener("keydown", (e) => {
   if ([" ", "1", "2", "3", "4", ",", ".", "o", "m", "escape"].includes(key) && !e.repeat) blip();
   if (e.key === " ") {
     e.preventDefault();
-    setSpeed(speed ? 0 : resumeSpeed);
+    setSpeed(client.speed ? 0 : resumeSpeed);
   } else if (e.key >= "1" && e.key <= "4") setFraction(Number(e.key) / 4);
   else if (e.key === "," || e.key === ".") {
-    const k = SPEEDS.indexOf(speed) + (e.key === "." ? 1 : -1);
+    const k = SPEEDS.indexOf(client.speed) + (e.key === "." ? 1 : -1);
     if (k in SPEEDS) setSpeed(SPEEDS[k]);
   } else if (key === "o") setOrderType(ORDER_TYPES[(ORDER_TYPES.indexOf(orderType) + 1) % ORDER_TYPES.length]);
   else if (e.key === "Escape") {
@@ -654,8 +666,8 @@ seedInput.addEventListener("keydown", (e) => {
 });
 $("n-start").onclick = () => startGame(Number(seedInput.value) || randomSeed());
 $("e-again").onclick = () => {
-  setPowers(sim.powers);
-  setMap(sim.topology, sim.size, sim.nebulaLevel);
+  setPowers(client.powers);
+  setMap(client.settings.topology, client.settings.size, client.settings.nebulas);
   startGame(seed);
 };
 for (const b of document.querySelectorAll<HTMLButtonElement>("[data-back]"))
@@ -675,22 +687,18 @@ function frame(now: number): void {
   // Drop time after a stall.
   const elapsed = Math.min(0.1, (now - last) / 1000);
   last = now;
-  if (speed > 0 && !over) {
-    pendingTime += elapsed * speed;
-    while (pendingTime >= DT && !over) {
-      pendingTime -= DT;
-      sim.step();
-      if (AUTOPLAY && sim.tick % Math.round(1 / DT) === 0) strategist(view);
-      if (view.commandLost()) finish(false);
-      else if (view.swarmExtinct()) finish(true);
-    }
+  if (!over) {
+    const lastYear = Math.floor(view.time);
+    sync(elapsed);
+    if (AUTOPLAY && Math.floor(view.time) > lastYear) strategist(view);
+    if (client.outcome) finish(client.outcome === "won");
   }
   if (now - lastRefresh > 120) {
     lastRefresh = now;
     refresh();
   }
   map.draw({
-    view, projection: view.project(horizon), time: view.time + pendingTime,
+    view, projection: view.project(horizon), time: view.time + client.fraction,
     selected, hovered, aim, preview,
   });
   requestAnimationFrame(frame);
