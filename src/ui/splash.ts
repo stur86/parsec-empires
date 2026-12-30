@@ -17,7 +17,7 @@ const INTRO = [
   "...we will be ready.",
 ];
 /** Leaves time for the pictures to play out. */
-const readingTime = (text: string) => Math.max(9000, 4500 + 60 * text.length);
+const readingTime = (text: string) => Math.max(5500, 2500 + 45 * text.length);
 
 type Outcome = "time" | "tap" | "hold";
 
