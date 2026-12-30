@@ -10,11 +10,11 @@ import type { SimEvent, Task } from "./sim/sim";
 import { CommandView } from "./sim/view";
 import { Chart, FUTURE_YEARS } from "./ui/chart";
 import { Lobby } from "./ui/lobby";
-import { startLogo } from "./ui/logo";
+import { startSign } from "./ui/logo";
 import { MapRenderer, type Aim } from "./ui/map";
 import { splash } from "./ui/splash";
 import { bleep, blip, isMuted, setMusic, setMuted } from "./ui/sound";
-import { factionColor, FIRST_YEAR } from "./ui/theme";
+import { COLORS, factionColor, FIRST_YEAR } from "./ui/theme";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>("map");
@@ -80,7 +80,7 @@ function show(next: Match): void {
   seed = settings.seed;
   forTwo = settings.mode !== "solo";
   match.onlost = () => {
-    if (!over) finish("Connection Lost", "The other player left, or the connection failed.");
+    if (!over) finish("SIGNAL LOST", COLORS.dim, "The other player left, or the connection failed.");
   };
   view = new CommandView(client);
   horizon = Math.max(FUTURE_YEARS, Math.ceil(Math.max(...view.systems.map((s) => s.dist))) + 3);
@@ -163,9 +163,12 @@ function setMatchMode(mode: Exclude<Mode, "solo">, swarm: boolean): void {
   showSwarmSettings();
 }
 
-/** Only the swarm's own settings are of no use without it. */
-const showSwarmSettings = () =>
-  $("page-new").classList.toggle("no-swarm", !$("n-match").hidden && matchMode === "pvp" && !duelSwarm);
+/** The swarm's own settings are of no use without it. They stay in place, so that nothing moves. */
+function showSwarmSettings(): void {
+  const off = !$("n-match").hidden && matchMode === "pvp" && !duelSwarm;
+  $("page-new").classList.toggle("no-swarm", off);
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".swarm-only button")) b.disabled = off;
+}
 
 function setMap(type: Topology | "random", size: MapSize, level: NebulaLevel): void {
   mapType = type;
@@ -346,13 +349,16 @@ function setFraction(f: number): void {
     b.setAttribute("aria-pressed", String(Number(b.dataset.fraction) === f));
 }
 
-function finish(title: string, text: string): void {
+const showEnding = startSign($("e-title"), { lines: [{ text: "VICTORY", color: COLORS.victory }], glow: COLORS.victory });
+
+function finish(title: string, color: string, text: string): void {
   over = true;
   bleep();
   drag = aim = preview = null;
   showTip(null, 0, 0);
   refreshSpeed();
-  $("e-title").textContent = title;
+  $("e-title").ariaLabel = title;
+  showEnding({ lines: [{ text: title, color }], glow: color, effect: title === "VICTORY" ? "shine" : "tear" });
   $("e-text").textContent = text;
   $("e-new").textContent = forTwo ? "New Match" : "New Game";
   $("e-again").hidden = forTwo;
@@ -877,7 +883,10 @@ function frame(now: number): void {
       botYear = Math.floor(view.time);
       strategist(view);
     }
-    if (client.outcome) finish(client.outcome === "won" ? "Victory" : "Defeat", ending());
+    if (client.outcome === "won") finish("VICTORY", COLORS.victory, ending());
+    // In the colour of whoever did it.
+    else if (client.outcome)
+      finish("DEFEAT", view.known(view.home).owner === OTHER ? COLORS.other : COLORS.swarm, ending());
   }
   if (now - lastRefresh > 120) {
     lastRefresh = now;
@@ -899,7 +908,9 @@ $("m-linked").textContent = `Play Sector ${linkedSeed} (${difficultyName(linkedP
   `${linkedMap === "disc" && linkedSize === "standard" ? "" : `, ${mapName(linkedMap, linkedSize)}`})`;
 newGame(linkedSeed || randomSeed());
 showSound();
-startLogo($("logo"));
+startSign($("logo"), {
+  lines: [{ text: "PARSEC", color: COLORS.ink }, { text: "EMPIRES", color: COLORS.human }], glow: COLORS.human,
+});
 $("overlay").inert = true;
 showPage("menu");
 void splash($("splash")).then(() => {

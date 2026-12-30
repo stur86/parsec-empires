@@ -6,6 +6,8 @@ export const COLORS = {
   swarm: "#e8553a",
   /** The other player. */
   other: "#35c79a",
+  /** Yellower than the other player's, so that it does not look like theirs. */
+  victory: "#62cf3e",
   neutral: "#8d9bb0",
   ink: "#dfe7f2",
   dim: "#8d9bb0",
