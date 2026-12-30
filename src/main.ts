@@ -4,10 +4,12 @@ import {
   type Difficulty, type Garrison, type MapSize, type NebulaLevel, type Policy, type SwarmPowers, type Topology, type Trip,
 } from "./sim/rules";
 import { Client } from "./sim/client";
+import type { Settings } from "./sim/protocol";
 import { Server } from "./sim/server";
 import type { SimEvent, Task } from "./sim/sim";
 import { CommandView } from "./sim/view";
 import { Chart, FUTURE_YEARS } from "./ui/chart";
+import { Lobby } from "./ui/lobby";
 import { startLogo } from "./ui/logo";
 import { MapRenderer, type Aim } from "./ui/map";
 import { splash } from "./ui/splash";
@@ -57,10 +59,15 @@ let menuSpeed = 0.5;
 
 // ---------------------------------------------------------------- game flow
 
+/** What the new game page says. */
+const chosenSettings = (nextSeed: number): Settings => ({
+  seed: nextSeed, powers: { ...powers }, size: mapSize, nebulas,
+  topology: mapType === "random" ? TOPOLOGIES[Math.floor(Math.random() * TOPOLOGIES.length)] : mapType,
+});
+
 function newGame(nextSeed: number): void {
   seed = nextSeed;
-  const topology = mapType === "random" ? TOPOLOGIES[Math.floor(Math.random() * TOPOLOGIES.length)] : mapType;
-  server = new Server({ seed, powers: { ...powers }, topology, size: mapSize, nebulas });
+  server = new Server(chosenSettings(seed));
   client = new Client(server.welcome());
   sync(0);
   view = new CommandView(client);
@@ -72,7 +79,7 @@ function newGame(nextSeed: number): void {
   heardTick = 0;
   $("difficulty").textContent = difficultyName(client.powers);
   $("difficulty").title = describePowers(client.powers);
-  $("map-name").textContent = mapName(topology, mapSize);
+  $("map-name").textContent = mapName(client.settings.topology, client.settings.size);
   map.reset(view.systems, view.home);
   setSpeed(0);
   refresh();
@@ -171,12 +178,15 @@ const randomSeed = () => 1 + Math.floor(Math.random() * 99999);
 
 // ------------------------------------------------------------------- menus
 
-type Page = "menu" | "new" | "help" | "end";
+/** The new game page is also where a host chooses the settings of a match. */
+const PAGES = ["menu", "new", "help", "end", "multi", "host", "join", "lobby"] as const;
+type Page = (typeof PAGES)[number];
 const HUD = ["sector", "clock", "order-types", "log", "report"];
 
 function showPage(page: Page): void {
   holdRaze(false);
-  for (const p of ["menu", "new", "help", "end"]) $(`page-${p}`).hidden = p !== page;
+  if (!["host", "join", "lobby"].includes(page)) lobby.leave();
+  for (const p of PAGES) $(`page-${p}`).hidden = p !== page;
   $("m-continue").hidden = $("m-keys").hidden = !started || over;
   $("m-linked").hidden = started || !linkedSeed;
   if (page === "new") {
@@ -191,8 +201,37 @@ function showPage(page: Page): void {
   $("overlay").hidden = false;
   updateMusic();
   const el = $(`page-${page}`);
-  (el.querySelector<HTMLElement>(".primary") ?? el.querySelector<HTMLElement>("button:not([hidden])"))?.focus();
+  (el.querySelector<HTMLElement>(".primary:not([hidden])") ?? el.querySelector<HTMLElement>("button:not([hidden])"))?.focus();
 }
+
+/** The new game page, for one player or to host a match. */
+function showSettings(hosting: boolean): void {
+  $("new-title").textContent = hosting ? "Match Settings" : "New Game";
+  $("n-start").hidden = hosting;
+  $("n-host").hidden = !hosting;
+  $("n-back").dataset.back = hosting ? "multi" : "";
+  showPage("new");
+}
+
+function goBack(target: string | undefined): void {
+  if (target === "settings") showSettings(true);
+  else showPage(target === "multi" ? "multi" : "menu");
+}
+
+const lobby = new Lobby({
+  connected(s) {
+    $("l-title").textContent = "Connected";
+    $("l-text").textContent = `${mapName(s.topology, s.size)}, ${difficultyName(s.powers)}, sector ${s.seed}. ` +
+      "Playing the match together is not part of the game yet.";
+    showPage("lobby");
+    bleep();
+  },
+  lost() {
+    $("l-title").textContent = "Connection Lost";
+    $("l-text").textContent = "The other player left, or the connection failed.";
+    bleep();
+  },
+});
 
 function closeOverlay(nextSpeed: number): void {
   $("overlay").hidden = true;
@@ -611,7 +650,8 @@ window.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (!$("overlay").hidden) {
     if (e.key !== "Escape") return;
-    if ($("page-menu").hidden) showPage("menu");
+    if ($("page-menu").hidden)
+      goBack(document.querySelector<HTMLElement>(".page:not([hidden]) [data-back]")?.dataset.back);
     else if (started && !over) closeOverlay(menuSpeed);
     blip();
     return;
@@ -656,13 +696,24 @@ $("m-linked").onclick = () => {
   setMap(linkedMap, linkedSize, linkedNebulas);
   startGame(linkedSeed);
 };
-$("m-new").onclick = $("e-new").onclick = () => showPage("new");
+$("m-new").onclick = $("e-new").onclick = () => showSettings(false);
+$("m-multi").onclick = () => showPage("multi");
+$("x-host").onclick = () => showSettings(true);
+$("x-join").onclick = () => {
+  showPage("join");
+  lobby.prepareJoin();
+};
+$("n-host").onclick = () => {
+  const settings = chosenSettings(Number(seedInput.value) || randomSeed());
+  showPage("host");
+  void lobby.host(settings);
+};
 $("m-help").onclick = () => showPage("help");
 $("m-sound").onclick = toggleSound;
 $("n-same").onclick = () => (seedInput.value = String(seed));
 seedInput.oninput = () => (seedInput.value = seedInput.value.replace(/\D/g, ""));
 seedInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") $("n-start").click();
+  if (e.key === "Enter") $($("n-start").hidden ? "n-host" : "n-start").click();
 });
 $("n-start").onclick = () => startGame(Number(seedInput.value) || randomSeed());
 $("e-again").onclick = () => {
@@ -671,7 +722,7 @@ $("e-again").onclick = () => {
   startGame(seed);
 };
 for (const b of document.querySelectorAll<HTMLButtonElement>("[data-back]"))
-  b.onclick = () => showPage("menu");
+  b.onclick = () => goBack(b.dataset.back);
 
 // Runs last, so a sound toggle has taken effect.
 document.addEventListener("click", (e) => {

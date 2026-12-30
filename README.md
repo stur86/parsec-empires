@@ -50,6 +50,8 @@ bun run typecheck
 | `src/sim/protocol.ts` | The messages between the two |
 | `src/sim/view.ts` | `CommandView`: what Command can see, and projections |
 | `src/sim/bots.ts` | Bots for balancing |
+| `src/net/` | The direct connection between two players, and the codes that set it up |
+| `src/ui/lobby.ts` | The pages where players exchange codes. There is no match for two yet |
 | `src/ui/`, `src/main.ts` | Map, charts, panels, sound, input |
 | `music/light-lag.json`, `music/old-light.json` | The game's and the menu's music, as Simple Studio songs |
 | `art/` | Original studio logo; `public/lightcone.svg` is the animated version |
