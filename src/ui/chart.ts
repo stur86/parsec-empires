@@ -1,17 +1,12 @@
-import { DT } from "../sim/rules";
+import { DT, type Ships } from "../sim/rules";
 import { COLORS, FIRST_YEAR, fit, FONT } from "./theme";
-
-export interface Sample {
-  human: number;
-  swarm: number;
-}
 
 export interface ChartData {
   now: number;
   /** Last tick seen. */
   knownTick: number;
   /** Value at a tick, seen or estimated. */
-  at(tick: number): Sample;
+  at(tick: number): Ships;
   capacity?: number;
   /** When an order sent now would arrive. */
   orderTick?: number;
@@ -25,9 +20,9 @@ const PAD = { left: 30, right: 8, top: 12, bottom: 16 };
  * Grid spacing and top of the vertical axis. The top moves in steps, so that
  * small changes in the data leave the scale alone.
  */
-export function chartScale(values: Sample[], capacity = 0): { unit: number; top: number } {
+export function chartScale(values: Ships[], capacity = 0): { unit: number; top: number } {
   let peak = Math.max(10, capacity);
-  for (const v of values) peak = Math.max(peak, v.human, v.swarm);
+  for (const v of values) peak = Math.max(peak, v.human, v.swarm, v.other);
   peak *= 1.06;
   const unit = [5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000].find((u) => peak / u <= 3.2) ?? 1e4;
   return { unit, top: Math.ceil(peak / (unit / 2)) * (unit / 2) };
@@ -35,6 +30,8 @@ export function chartScale(values: Sample[], capacity = 0): { unit: number; top:
 
 /** Time series with a bright known part and a faint projected one. */
 export class Chart {
+  /** The sides in this game, and what to call them. */
+  sides: Partial<Record<keyof Ships, string>> = {};
   private hoverX: number | null = null;
   private data: ChartData | null = null;
 
@@ -81,7 +78,7 @@ export class Chart {
     const label = t <= d.knownTick ? "seen" : "estimate";
     this.tip(
       `Year ${(FIRST_YEAR + t * DT).toFixed(1)}, ${label}\n` +
-        `Human ${Math.round(v.human)}   Swarm ${Math.round(v.swarm)}`, x, y);
+        Object.entries(this.sides).map(([k, name]) => `${name} ${Math.round(v[k as keyof Ships])}`).join("   "), x, y);
   }
 
   private draw(): void {
@@ -140,7 +137,7 @@ export class Chart {
     ctx.lineWidth = 2;
     ctx.lineJoin = "round";
     const edge = d.at(d.knownTick);
-    for (const key of ["swarm", "human"] as const) {
+    for (const key of ["swarm", "other", "human"] as const) {
       if (!values.some((v) => v[key] > 0)) continue;
       ctx.strokeStyle = COLORS[key];
       for (const known of [false, true]) {

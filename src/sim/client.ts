@@ -1,7 +1,7 @@
 import { laneTable, type Lane, type Lobe } from "./nebula";
 import type { StarSystem } from "./map";
 import { delays, lastKnown, unpack, type Action, type Outcome, type Request, type Settings, type Update, type Welcome } from "./protocol";
-import type { SwarmPowers } from "./rules";
+import { HUMAN, type SwarmPowers } from "./rules";
 import { orderTicks, validOrder, type Fleet, type History, type Order, type SimEvent, type Task } from "./sim";
 import type { Source } from "./view";
 
@@ -11,10 +11,12 @@ export class Client implements Source {
   readonly powers: SwarmPowers;
   readonly systems: readonly StarSystem[];
   readonly home: number;
+  readonly rival: number | null;
+  readonly allied: boolean;
   readonly nebulas: readonly Lobe[];
   readonly lane: (from: number, to: number) => Lane;
   readonly history: History[];
-  readonly totals = { human: [] as number[], swarm: [] as number[] };
+  readonly totals = { human: [] as number[], swarm: [] as number[], other: [] as number[] };
   readonly events: SimEvent[] = [];
   /** -1 until the first update. */
   tick = -1;
@@ -31,15 +33,17 @@ export class Client implements Source {
   private serial = 0;
   private readonly delay: number[];
 
-  constructor({ settings, systems, home, nebulas }: Welcome) {
+  constructor({ settings, systems, home, rival, nebulas }: Welcome) {
     this.settings = settings;
     this.powers = settings.powers;
     this.systems = systems;
     this.home = home;
+    this.rival = rival;
+    this.allied = settings.mode === "coop";
     this.nebulas = nebulas;
     this.lane = laneTable(systems, nebulas);
     this.delay = delays(systems);
-    this.history = systems.map(() => ({ owner: [], human: [], swarm: [], razed: [], policy: [] }));
+    this.history = systems.map(() => ({ owner: [], human: [], swarm: [], other: [], razed: [], policy: [] }));
   }
 
   get orders(): Order[] {
@@ -63,7 +67,10 @@ export class Client implements Source {
     if (!validOrder(this, from, task)) return null;
     const { tick } = this;
     // Negative numbers are never used by the server.
-    const order = { id: -(this.seq + 1), from, task, issueTick: tick, execTick: tick + orderTicks(this.systems[from]) };
+    const order: Order = {
+      id: -(this.seq + 1), side: HUMAN, from, task, issueTick: tick,
+      execTick: tick + orderTicks(this.systems[from].dist),
+    };
     this.command({ kind: "order", from, task }, order);
     return order;
   }
@@ -88,12 +95,14 @@ export class Client implements Source {
       extend(h.owner, runs.owner, start);
       extend(h.human, runs.human, start);
       extend(h.swarm, runs.swarm, start);
+      extend(h.other, runs.other, start);
       extend(h.razed, runs.razed, start);
       extend(h.policy, runs.policy, start);
     });
     const start = lastKnown(u.since, Math.max(...this.delay)) + 1;
     extend(this.totals.human, u.totals.human, start);
     extend(this.totals.swarm, u.totals.swarm, start);
+    extend(this.totals.other, u.totals.other, start);
     this.events.push(...u.events.filter((e) => e.tick + this.delay[e.at] > this.tick));
     this.tick = u.tick;
     this.fraction = u.fraction;

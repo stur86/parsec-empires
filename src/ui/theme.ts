@@ -1,9 +1,11 @@
-import { HUMAN, SWARM, type Owner } from "../sim/rules";
+import { HUMAN, OTHER, SWARM, type Owner } from "../sim/rules";
 
 export const COLORS = {
   bg: "#070b12",
   human: "#3d9be0",
   swarm: "#e8553a",
+  /** The other player. */
+  other: "#35c79a",
   neutral: "#8d9bb0",
   ink: "#dfe7f2",
   dim: "#8d9bb0",
@@ -13,7 +15,7 @@ export const COLORS = {
 export const FONT = 'ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace';
 
 export const factionColor = (o: Owner): string =>
-  o === HUMAN ? COLORS.human : o === SWARM ? COLORS.swarm : COLORS.neutral;
+  o === HUMAN ? COLORS.human : o === SWARM ? COLORS.swarm : o === OTHER ? COLORS.other : COLORS.neutral;
 
 export const FIRST_YEAR = 2400;
 

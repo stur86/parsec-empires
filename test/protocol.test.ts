@@ -10,6 +10,7 @@ import { CommandView } from "../src/sim/view";
 
 const SETTINGS: Settings = {
   seed: 11, powers: { ...DIFFICULTIES.hard, nests: 2 }, topology: "disc", size: "standard", nebulas: "few",
+  mode: "solo", swarm: true,
 };
 /** What a real connection does to a message. */
 const wire = <T>(message: T): T => JSON.parse(JSON.stringify(message));
@@ -21,10 +22,11 @@ const picture = (v: CommandView) => ({
   projection: v.project(20), outcome: [v.commandLost(), v.swarmExtinct()],
 });
 
-const start = (settings = SETTINGS) => {
+const start = (settings = SETTINGS, player = 0) => {
   const server = new Server(settings);
-  const client = new Client(wire(server.welcome()));
-  return { server, client, view: new CommandView(client), truth: new CommandView(server.sim) };
+  const session = server.sessions[player];
+  const client = new Client(wire(session.welcome()));
+  return { server, session, client, view: new CommandView(client), truth: new CommandView(session.seat) };
 };
 
 test("runs of equal values survive packing, from any point", () => {
@@ -38,18 +40,18 @@ test("runs of equal values survive packing, from any point", () => {
 
 describe("a client", () => {
   test("plays the same game as someone at the simulation itself", () => {
-    const { server, client, view } = start();
+    const { server, session, client, view } = start();
     const { seed, powers, topology, size, nebulas } = SETTINGS;
     const sim = new Sim(seed, powers, topology, size, nebulas);
     const direct = new CommandView(sim);
     client.setSpeed(1);
     for (let t = 0; t <= 80 / DT; t++) {
-      server.receive(wire(client.request()));
+      session.receive(wire(client.request()));
       if (t) {
         server.advance(DT);
         sim.step();
       }
-      client.receive(wire(server.update()));
+      client.receive(wire(session.update()));
       expect(client.tick).toBe(sim.tick);
       if (t % 20) continue;
       razer(view);
@@ -59,12 +61,15 @@ describe("a client", () => {
     expect(sim.events.filter((e) => e.kind === "launch").length).toBeGreaterThan(20);
   });
 
-  test.each([1, 2, 3])("sees the same as the truth cut off by light, over a bad connection, %i", (seed) => {
-    const { server, client, view, truth } = start({ ...SETTINGS, seed: seed + 20 });
+  test.each([
+    [1, "solo", 0], [2, "solo", 0], [3, "coop", 1], [4, "pvp", 1],
+  ] as const)("sees the same as the truth cut off by light, over a bad connection, %i %s", (seed, mode, player) => {
+    const { server, session, client, view, truth } = start({ ...SETTINGS, seed: seed + 20, mode }, player);
+    server.setSpeed(1, HUMAN);
     const rng = mulberry32(seed);
     let issued = 0;
     const issue = server.sim.issue.bind(server.sim);
-    server.sim.issue = (from, task) => (issued++, issue(from, task));
+    server.sim.issue = (from, task, side) => (issued++, issue(from, task, side));
     let sent = 0;
     const send = client.issue.bind(client);
     client.issue = (from, task) => {
@@ -82,17 +87,17 @@ describe("a client", () => {
     };
     const up = mailbox<Request>();
     const down = mailbox<Update>();
-    client.receive(server.update());
+    client.receive(session.update());
     client.setSpeed(1);
     let compared = 0;
     let year = 0;
     for (let k = 0; k < 1000; k++) {
       up.put(client.request());
-      up.take().forEach((m) => server.receive(m));
+      up.take().forEach((m) => session.receive(m));
       server.advance(0.08);
-      down.put(server.update());
+      down.put(session.update());
       down.take().forEach((m) => client.receive(m));
-      expect(client.history[0].human).toHaveLength(client.tick + 1);
+      expect(client.history[client.home].human).toHaveLength(client.tick + 1);
       if (Math.floor(view.time) > year) {
         year = Math.floor(view.time);
         strategist(view);
@@ -101,8 +106,8 @@ describe("a client", () => {
       }
       if (k % 100 === 99) {
         // One message each way is enough to put everything right.
-        server.receive(wire(client.request()));
-        client.receive(wire(server.update()));
+        session.receive(wire(client.request()));
+        client.receive(wire(session.update()));
         expect(picture(view)).toEqual(picture(truth));
         compared++;
       }
@@ -113,13 +118,13 @@ describe("a client", () => {
   });
 
   test("that starts late gets everything visible in one update, and nothing else", () => {
-    const { server, client, truth } = start();
+    const { server, session, client, truth } = start();
     client.setSpeed(1);
-    server.receive(client.request());
+    session.receive(client.request());
     server.advance(60);
-    const late = new Client(wire(server.welcome()));
-    server.receive(late.request());
-    const update = wire(server.update());
+    const late = new Client(wire(session.welcome()));
+    session.receive(late.request());
+    const update = wire(session.update());
     late.receive(update);
     expect(picture(new CommandView(late))).toEqual(picture(truth));
     late.systems.forEach((_, i) => expect(late.history[i].human).toHaveLength(Math.max(0, truth.knownTick(i)) + 1));
@@ -128,11 +133,11 @@ describe("a client", () => {
   });
 
   test("is paused and told the result by the server", () => {
-    const { server, client } = start({ ...SETTINGS, powers: DIFFICULTIES.brutal });
+    const { server, session, client } = start({ ...SETTINGS, powers: DIFFICULTIES.brutal });
     const sync = (seconds: number) => {
-      server.receive(client.request());
+      session.receive(client.request());
       server.advance(seconds);
-      client.receive(server.update());
+      client.receive(session.update());
     };
     sync(5);
     expect(client.tick).toBe(0);

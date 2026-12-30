@@ -101,10 +101,10 @@ describe("nebulas", () => {
   test("leave the sector as it is, and Command in the open", () => {
     for (let seed = 1; seed < 15; seed++) {
       const { systems } = generateMap(seed);
-      const lobes = generateNebulas(seed, systems, "many");
+      const lobes = generateNebulas(seed, { systems, rival: null }, "many");
       expect(lobes.length).toBeGreaterThan(0);
       expect(depth(lobes, systems[0])).toBeLessThan(0);
-      expect(generateNebulas(seed, systems, "none")).toEqual([]);
+      expect(generateNebulas(seed, { systems, rival: null }, "none")).toEqual([]);
     }
     expect(new Sim(3, DIFFICULTIES.normal, "disc", "standard", "many").systems).toEqual(new Sim(3).systems);
   });
@@ -150,14 +150,14 @@ describe("layout check", () => {
 describe("local rules", () => {
   const eco = { capacity: 40, rate: 2 };
   test("fleets spawn at a fixed rate up to capacity", () => {
-    const g: Garrison = { owner: HUMAN, human: 10, swarm: 0, razed: 0 };
+    const g: Garrison = { owner: HUMAN, human: 10, swarm: 0, other: 0, razed: 0 };
     for (let i = 0; i < 1 / DT; i++) advance(g, eco, DIFFICULTIES.normal, 1);
     expect(g.human).toBeCloseTo(10 + 2);
     for (let i = 0; i < 100 / DT; i++) advance(g, eco, DIFFICULTIES.normal, 1);
     expect(g.human).toBe(40);
   });
   test("the larger force wins, one side remains, and it takes the system", () => {
-    const g: Garrison = { owner: SWARM, human: 50, swarm: 30, razed: 0 };
+    const g: Garrison = { owner: SWARM, human: 50, swarm: 30, other: 0, razed: 0 };
     let n = 0;
     while (g.human > 0 && g.swarm > 0 && n++ < 1e5) advance(g, eco, DIFFICULTIES.normal, 1);
     settle(g);
@@ -172,7 +172,7 @@ describe("local rules", () => {
 describe("battle speed", () => {
   test("changes how long a battle lasts, not its outcome", () => {
     const fight = (battle: number) => {
-      const g: Garrison = { owner: SWARM, human: 50, swarm: 30, razed: 0 };
+      const g: Garrison = { owner: SWARM, human: 50, swarm: 30, other: 0, razed: 0 };
       let ticks = 0;
       while (g.human > 0 && g.swarm > 0) advance(g, { capacity: 40, rate: 2 }, { ...DIFFICULTIES.normal, battle }, ++ticks);
       return { left: g.human, ticks };
@@ -191,7 +191,7 @@ describe("light speed", () => {
     const view = new CommandView(sim);
     run(sim, 20);
     const far = sim.systems.findIndex((s) => s.dist > 7 && sim.state[s.id].owner === NEUTRAL);
-    sim.state[far] = { owner: SWARM, human: 0, swarm: 33, razed: 0 };
+    sim.state[far] = { owner: SWARM, human: 0, swarm: 33, other: 0, razed: 0 };
     const changed = sim.tick + 1;
     const delay = lightTicks(sim.systems[far].dist);
     while (sim.tick < changed + delay - 1) {
@@ -207,7 +207,7 @@ describe("light speed", () => {
     const sim = new Sim(5);
     sim.swarmActive = false;
     const post = sim.systems.find((s) => s.dist > 5)!;
-    sim.state[post.id] = { owner: HUMAN, human: 30, swarm: 0, razed: 0 };
+    sim.state[post.id] = { owner: HUMAN, human: 30, swarm: 0, other: 0, razed: 0 };
     const order = sim.issue(post.id, { kind: "send", to: post.near[0], fraction: 0.5 })!;
     expect(order.execTick * DT).toBeGreaterThanOrEqual(post.dist);
     while (sim.tick < order.execTick - 1) sim.step();
@@ -246,7 +246,7 @@ describe("standing orders", () => {
     const sim = new Sim(5);
     sim.swarmActive = false;
     const post = sim.systems.find((s) => s.dist > 5)!;
-    sim.state[post.id] = { owner: HUMAN, human: post.capacity, swarm: 0, razed: 0 };
+    sim.state[post.id] = { owner: HUMAN, human: post.capacity, swarm: 0, other: 0, razed: 0 };
     const policy = { to: post.near[0], keep: 0.5 };
     const order = sim.issue(post.id, { kind: "standing", policy })!;
     return { sim, post, policy, order };
@@ -329,14 +329,14 @@ describe("routes", () => {
     while (sim.tick < arriveTick - 1) sim.step();
     expect(sim.state[trip.to].owner).toBe(NEUTRAL);
     sim.step();
-    expect(sim.state[trip.to]).toEqual({ owner: HUMAN, human: 25, swarm: 0, razed: 0 });
+    expect(sim.state[trip.to]).toEqual({ owner: HUMAN, human: 25, swarm: 0, other: 0, razed: 0 });
     for (const stop of trip.via!) expect(sim.state[stop].owner).toBe(NEUTRAL);
   });
 
   test("leave a garrison on the way as it was", () => {
     const { sim, trip } = setup();
     const stop = trip.via![0];
-    sim.state[stop] = { owner: HUMAN, human: sim.systems[stop].capacity, swarm: 0, razed: 0 };
+    sim.state[stop] = { owner: HUMAN, human: sim.systems[stop].capacity, swarm: 0, other: 0, razed: 0 };
     sim.issue(0, { kind: "send", ...trip, fraction: 0.5 });
     run(sim, 60);
     expect(Math.min(...sim.history[stop].human.slice(1))).toBe(sim.systems[stop].capacity);
@@ -349,7 +349,7 @@ describe("routes", () => {
     sim.issue(0, { kind: "send", ...trip, fraction: 0.5 });
     sim.step();
     while (sim.fleets[0].arriveTick > sim.tick + 1) sim.step();
-    sim.state[stop] = { owner: HUMAN, human: 10, swarm: 12, razed: 0 };
+    sim.state[stop] = { owner: HUMAN, human: 10, swarm: 12, other: 0, razed: 0 };
     run(sim, 60);
     expect(sim.events.some((e) => e.kind === "halted" && e.at === stop && e.ships === 25)).toBe(true);
     expect(sim.state[stop].owner).toBe(HUMAN);
@@ -371,7 +371,7 @@ describe("razing", () => {
     const sim = new Sim(5);
     sim.swarmActive = false;
     const post = sim.systems.find((s) => s.dist > 3)!;
-    sim.state[post.id] = { owner: HUMAN, human: 10, swarm: 0, razed: 0 };
+    sim.state[post.id] = { owner: HUMAN, human: 10, swarm: 0, other: 0, razed: 0 };
     const order = sim.issue(post.id, { kind: "raze" })!;
     while (sim.tick < order.execTick) sim.step();
     const ships = { human: owner === HUMAN ? 5 : 0, swarm: owner === SWARM ? 5 : 0 };
@@ -393,7 +393,7 @@ describe("razing", () => {
     sim.swarmActive = false;
     expect(sim.issue(0, { kind: "raze" })).toBeNull();
     const post = sim.systems[0].near[0];
-    sim.state[post] = { owner: SWARM, human: 0, swarm: 10, razed: 0 };
+    sim.state[post] = { owner: SWARM, human: 0, swarm: 10, other: 0, razed: 0 };
     sim.issue(post, { kind: "raze" });
     run(sim, 10);
     expect(sim.state[post].razed).toBe(0);
@@ -424,11 +424,11 @@ describe("difficulty", () => {
 });
 
 describe("chart scale", () => {
-  const flat = (n: number, human: number) => Array.from({ length: n }, () => ({ human, swarm: 0 }));
+  const flat = (n: number, human: number) => Array.from({ length: n }, () => ({ human, swarm: 0, other: 0 }));
   test("counts a peak one tick wide, wherever it falls", () => {
     for (let k = 0; k < 20; k++) {
       const values = flat(20, 100);
-      values[k] = { human: 160, swarm: 0 };
+      values[k] = { human: 160, swarm: 0, other: 0 };
       expect(chartScale(values, 100).top).toBeGreaterThan(160);
     }
   });

@@ -19,13 +19,14 @@
 <header class="box" id="sector">
   <div class="title"><h1>Parsec Empires</h1><button id="menu" title="Esc">Menu</button></div>
   <div class="row"><span>Year</span><b id="year"></b></div>
+  <div class="row" id="mode-row"><span>Mode</span><b id="mode"></b></div>
   <div class="row"><span>Difficulty</span><b id="difficulty"></b></div>
   <div class="row"><span>Map</span><b id="map-name"></b></div>
   <div class="row"><span>Systems held</span><b id="held"></b></div>
   <h2>Total ships</h2>
   <canvas id="sector-chart" class="chart"></canvas>
   <div class="legend">
-    <span class="human">Human</span><span class="swarm">Swarm</span>
+    <span class="human">Human</span><span class="other"></span><span class="swarm">Swarm</span>
     <span class="faint" title="Based on the last light received">Faint: estimate</span>
   </div>
 </header>
@@ -35,6 +36,7 @@
   <button data-speed="0.5" title="0.5 years per second">▶</button>
   <button data-speed="1" title="1 year per second">▶▶</button>
   <button data-speed="2.5" title="2.5 years per second">▶▶▶</button>
+  <span id="clock-note" role="status"></span>
 </nav>
 
 <div class="box seg" id="order-types" role="group" aria-label="Order type">
@@ -58,7 +60,7 @@
   <h2>Ships</h2>
   <canvas id="r-chart" class="chart tall"></canvas>
   <div class="legend">
-    <span class="human">Human</span><span class="swarm">Swarm</span>
+    <span class="human">Human</span><span class="other"></span><span class="swarm">Swarm</span>
     <span class="cap">Capacity</span><span class="faint" title="Based on the last light received">Faint: estimate</span>
   </div>
   <h2>Incoming</h2>
@@ -81,6 +83,7 @@
     <h1><canvas id="logo" role="img" aria-label="Parsec Empires"></canvas></h1>
     <nav class="menu" aria-label="Main menu">
       <button id="m-continue">Continue</button>
+      <button id="m-leave">Leave Match</button>
       <button id="m-linked"></button>
       <button id="m-new">Single Player</button>
       <button id="m-multi">Multiplayer</button>
@@ -102,7 +105,13 @@
 
   <section class="page box card" id="page-new" aria-labelledby="new-title" hidden>
     <h1 id="new-title">New Game</h1>
-    <div class="levels" role="group" aria-label="Difficulty">
+    <div class="seg match-settings" id="n-match" role="group" aria-label="Mode">
+      <span>Mode</span>
+      <button data-mode="pvp" title="Against each other, from equal starts">PvP</button>
+      <button data-mode="coop" title="Together against the swarm">Coop</button>
+      <label><input type="checkbox" id="n-swarm">Swarm</label>
+    </div>
+    <div class="levels swarm-only" role="group" aria-label="Difficulty">
       <button data-difficulty="easy">Easy</button>
       <button data-difficulty="normal">Normal</button>
       <button data-difficulty="hard">Hard</button>
@@ -117,7 +126,7 @@
           <button data-map="holes" title="A disc with regions without stars">Holes</button>
           <button data-map="clusters" title="Two groups of stars, joined by one or two corridors">Clusters</button>
           <button data-map="triangle" title="Three groups of stars, each joined to the others by a corridor">Triangle</button>
-          <button data-map="midway" title="Three groups of stars in a row: you, an empty battlefield, the swarm">Midway</button>
+          <button data-map="midway" title="Three groups of stars in a row, with the biggest in the middle">Midway</button>
           <button data-map="random">Random</button>
         </div>
       </div>
@@ -140,8 +149,8 @@
       </div>
     </div>
     <details id="n-advanced">
-      <summary>Advanced Difficulty Settings</summary>
-      <div class="seg" role="group" aria-label="Swarm spawn rate">
+      <summary>Advanced Settings</summary>
+      <div class="seg swarm-only" role="group" aria-label="Swarm spawn rate">
         <span title="Relative to yours">Swarm spawn rate</span>
         <button data-power="growth" data-value="0.5">50%</button>
         <button data-power="growth" data-value="0.75">75%</button>
@@ -149,20 +158,20 @@
         <button data-power="growth" data-value="1.25">125%</button>
         <button data-power="growth" data-value="1.5">150%</button>
       </div>
-      <div class="seg" role="group" aria-label="Swarm fleet speed">
+      <div class="seg swarm-only" role="group" aria-label="Swarm fleet speed">
         <span title="Yours is 0.6c">Swarm fleet speed</span>
         <button data-power="speed" data-value="0.3">0.3c</button>
         <button data-power="speed" data-value="0.4">0.4c</button>
         <button data-power="speed" data-value="0.5">0.5c</button>
         <button data-power="speed" data-value="0.6">0.6c</button>
       </div>
-      <div class="seg" role="group" aria-label="Nests act every">
+      <div class="seg swarm-only" role="group" aria-label="Nests act every">
         <span>Nests act every</span>
         <button data-power="thinkEvery" data-value="5">5 yr</button>
         <button data-power="thinkEvery" data-value="3">3 yr</button>
         <button data-power="thinkEvery" data-value="1.5">1.5 yr</button>
       </div>
-      <div class="seg" role="group" aria-label="Starting nests">
+      <div class="seg swarm-only" role="group" aria-label="Starting nests">
         <span>Starting nests</span>
         <button data-power="nests" data-value="1">1</button>
         <button data-power="nests" data-value="2">2</button>
@@ -226,12 +235,6 @@
     <div class="actions"><button data-back="multi">Back</button></div>
   </section>
 
-  <section class="page box card" id="page-lobby" aria-labelledby="l-title" hidden>
-    <h1 id="l-title"></h1>
-    <p id="l-text"></p>
-    <div class="actions"><button class="primary" data-back="multi">Leave</button></div>
-  </section>
-
   <section class="page box card" id="page-help" aria-labelledby="help-title" hidden>
     <h1 id="help-title">How To Play</h1>
     <h2>Goal</h2>
@@ -258,6 +261,13 @@
     </ul>
     <h2>The swarm</h2>
     <p>Each nest acts alone. It settles empty systems first, then attacks any of yours that looks weaker.</p>
+    <h2>Multiplayer</h2>
+    <ul>
+      <li><b>PvP</b>: take the other player's home star. The swarm is optional.</li>
+      <li><b>Coop</b>: destroy the swarm together. If either home star falls, you both lose. You can share systems,
+      but each of you only commands your own ships. The one with more ships there holds the system.</li>
+      <li>Either player can pause and resume. The host sets the speed.</li>
+    </ul>
     <div class="actions"><button data-back>Back</button></div>
   </section>
 

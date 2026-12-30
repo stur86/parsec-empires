@@ -34,8 +34,20 @@ bun run typecheck
   75% of capacity in reserve). It ends if the system falls.
 - A raze order stops a system's production for 25 years, whoever holds it. It fails if the system has already fallen.
 - Each nest acts alone on what it can see. In order of preference it settles an empty neighbour, attacks
-  a human system that looks weaker or, when full, sends ships to another nest.
+  a player's system that looks weaker or, when full, sends ships to another nest.
 - You win when you see the last nest destroyed. You lose if your home star falls.
+
+Two players can connect directly to each other, by exchanging codes:
+
+- In PvP, whoever loses their home star loses the match. The sector is the same for both: one half is the
+  reflection of the other. The swarm is optional, and its nests are as far from one player as from the other.
+- In coop, both win when either sees the last nest destroyed, and both lose if either home star falls.
+- With three sides in a battle, each splits its fire among its enemies by their numbers. Teammates fight as one side.
+- Teammates can share a system. It belongs to whoever has more ships there, except that a home star stays with
+  its player. Each commands only their own ships.
+- A player sees the other's ships and battles with the usual delay, but not their orders. Of a rival's
+  fleet, only the next stop is known.
+- Either player can pause and resume. The host sets the speed. A match ends if the connection is lost.
 
 ## Code
 
@@ -45,13 +57,15 @@ bun run typecheck
 | `src/sim/sim.ts` | Actual state, history, fleets, orders in transit |
 | `src/sim/nebula.ts` | Nebulas, and how they slow the jumps through them |
 | `src/sim/swarm.ts` | The enemy |
-| `src/sim/server.ts` | Runs a match and its clock, takes orders, tells the player what their Command can see |
+| `src/sim/seat.ts` | The match from one player's side: themselves as "human", without the other's secrets |
+| `src/sim/server.ts` | Runs a match and its clock, takes orders, tells each player what their Command can see |
 | `src/sim/client.ts` | One player's record of the match, built from the server's updates |
 | `src/sim/protocol.ts` | The messages between the two |
 | `src/sim/view.ts` | `CommandView`: what Command can see, and projections |
 | `src/sim/bots.ts` | Bots for balancing |
+| `src/net/match.ts` | Connects a client to a server on the same page or on the other player's |
 | `src/net/` | The direct connection between two players, and the codes that set it up |
-| `src/ui/lobby.ts` | The pages where players exchange codes. There is no match for two yet |
+| `src/ui/lobby.ts` | The pages where players exchange codes |
 | `src/ui/`, `src/main.ts` | Map, charts, panels, sound, input |
 | `music/light-lag.json`, `music/old-light.json` | The game's and the menu's music, as Simple Studio songs |
 | `art/` | Original studio logo; `public/lightcone.svg` is the animated version |
@@ -64,7 +78,7 @@ which never receives what its player cannot know yet. Every update holds the who
 history since the last tick the client confirmed, and the client repeats its orders until they are confirmed.
 So lost, repeated or late messages do no lasting harm.
 Projections apply the same rules to known information, so they are exact unless
-the swarm does something not yet seen. The tests check both.
+the swarm or the other player does something not yet seen. The tests check both.
 
 ## Balance
 

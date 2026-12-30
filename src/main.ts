@@ -1,11 +1,11 @@
 import { strategist } from "./sim/bots";
 import {
-  DIFFICULTIES, DT, HUMAN, MAP_SIZES, NEBULAS, NEUTRAL, passable, RULES, SWARM, TOPOLOGIES,
-  type Difficulty, type Garrison, type MapSize, type NebulaLevel, type Policy, type SwarmPowers, type Topology, type Trip,
+  contested, DIFFICULTIES, DT, HUMAN, MAP_SIZES, NEBULAS, NEUTRAL, OTHER, passable, RULES, SHIPS, SWARM, TOPOLOGIES,
+  type Difficulty, type Garrison, type MapSize, type Mode, type NebulaLevel, type Policy, type Ships, type SwarmPowers, type Topology, type Trip,
 } from "./sim/rules";
-import { Client } from "./sim/client";
+import { LocalMatch, RemoteMatch, type Match } from "./net/match";
+import type { Client } from "./sim/client";
 import type { Settings } from "./sim/protocol";
-import { Server } from "./sim/server";
 import type { SimEvent, Task } from "./sim/sim";
 import { CommandView } from "./sim/view";
 import { Chart, FUTURE_YEARS } from "./ui/chart";
@@ -27,8 +27,7 @@ const sectorChart = new Chart($("sector-chart"), showTip);
 const AUTOPLAY = new URLSearchParams(location.search).has("auto");
 const SPEEDS = [0, 0.5, 1, 2.5];
 
-/** Runs the match. Only `sync` may talk to it. */
-let server: Server;
+let match: Match;
 let client: Client;
 let view: CommandView;
 let seed = 0;
@@ -40,6 +39,12 @@ let powers: SwarmPowers = { ...DIFFICULTIES.normal };
 let mapType: Topology | "random" = "disc";
 let mapSize: MapSize = "standard";
 let nebulas: NebulaLevel = "none";
+/** For the next match for two. */
+let matchMode: Exclude<Mode, "solo"> = "pvp";
+/** Whether a duel has the swarm too. */
+let duelSwarm = false;
+/** Whether the game being played is for two. */
+let forTwo = false;
 /** What a drag or right-click on the map gives. */
 const ORDER_TYPES = ["instant", "standing"] as const;
 type OrderType = (typeof ORDER_TYPES)[number];
@@ -54,42 +59,80 @@ let horizon = FUTURE_YEARS;
 let over = false;
 /** False on the title screen. */
 let started = false;
-/** Speed to go back to when the menu closes. */
-let menuSpeed = 0.5;
+/** Speed to go back to when the menu closes. Null leaves it alone: a match for two goes on meanwhile. */
+let menuSpeed: number | null = 0.5;
 
 // ---------------------------------------------------------------- game flow
 
 /** What the new game page says. */
-const chosenSettings = (nextSeed: number): Settings => ({
+const chosenSettings = (nextSeed: number, mode: Mode = "solo"): Settings => ({
+  mode, swarm: mode !== "pvp" || duelSwarm,
   seed: nextSeed, powers: { ...powers }, size: mapSize, nebulas,
   topology: mapType === "random" ? TOPOLOGIES[Math.floor(Math.random() * TOPOLOGIES.length)] : mapType,
 });
 
-function newGame(nextSeed: number): void {
-  seed = nextSeed;
-  server = new Server(chosenSettings(seed));
-  client = new Client(server.welcome());
-  sync(0);
+/** Puts a match on the screen in place of the last one. */
+function show(next: Match): void {
+  match?.stop();
+  match = next;
+  client = match.client;
+  const { settings } = client;
+  seed = settings.seed;
+  forTwo = settings.mode !== "solo";
+  match.onlost = () => {
+    if (!over) finish("Connection Lost", "The other player left, or the connection failed.");
+  };
   view = new CommandView(client);
   horizon = Math.max(FUTURE_YEARS, Math.ceil(Math.max(...view.systems.map((s) => s.dist))) + 3);
   over = false;
   setOrderType("instant");
   selected = view.home;
   hovered = aim = preview = null;
-  heardTick = 0;
-  $("difficulty").textContent = difficultyName(client.powers);
-  $("difficulty").title = describePowers(client.powers);
-  $("map-name").textContent = mapName(client.settings.topology, client.settings.size);
+  heardTick = botYear = 0;
+  logKey = "";
+  const sides: Partial<Record<keyof Ships, string>> = {
+    human: forTwo ? "You" : "Human",
+    ...(forTwo ? { other: otherName() } : {}),
+    ...(settings.swarm ? { swarm: "Swarm" } : {}),
+  };
+  sectorChart.sides = systemChart.sides = sides;
+  for (const side of ["human", "other", "swarm"] as const)
+    for (const el of document.querySelectorAll<HTMLElement>(`.legend .${side}`)) {
+      el.textContent = sides[side] ?? "";
+      el.hidden = !(side in sides);
+    }
+  $("mode-row").hidden = !forTwo;
+  $("mode").textContent = settings.mode === "coop" ? "Coop" : "PvP";
+  $("difficulty").textContent = settings.swarm ? difficultyName(client.powers) : "No swarm";
+  $("difficulty").title = settings.swarm ? describePowers(client.powers) : describeBattle(client.powers);
+  $("map-name").textContent = mapName(settings.topology, settings.size);
+  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-speed]"))
+    if (b.dataset.speed !== "0")
+      b.title = match.hosting ? `${b.dataset.speed} year${b.dataset.speed === "1" ? "" : "s"} per second`
+        : "Resume. The host sets the speed.";
   map.reset(view.systems, view.home);
-  setSpeed(0);
+  if (!forTwo) setSpeed(0);
   refresh();
 }
 
-/** Lets the match run for some seconds, and brings the client up to date. */
-function sync(seconds: number): void {
-  server.receive(client.request());
-  server.advance(seconds);
-  client.receive(server.update());
+/** A game for one player. */
+const newGame = (nextSeed: number) => show(new LocalMatch(chosenSettings(nextSeed)));
+
+/** Matches for two start paused. */
+function startMatch(next: Match): void {
+  show(next);
+  started = true;
+  document.body.classList.remove("title-screen");
+  closeOverlay(null);
+  bleep();
+}
+
+/** Back to the title screen. */
+function leaveMatch(): void {
+  started = false;
+  document.body.classList.add("title-screen");
+  newGame(randomSeed());
+  showPage("menu");
 }
 
 function startGame(nextSeed: number): void {
@@ -108,6 +151,21 @@ const capitalize = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 const mapName = (type: Topology, size: MapSize) =>
   capitalize(type) + (size === "standard" ? "" : `, ${size}`);
+
+function setMatchMode(mode: Exclude<Mode, "solo">, swarm: boolean): void {
+  matchMode = mode;
+  duelSwarm = swarm;
+  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))
+    b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
+  const box = $<HTMLInputElement>("n-swarm");
+  box.checked = mode === "coop" || swarm;
+  box.disabled = mode === "coop";
+  showSwarmSettings();
+}
+
+/** Only the swarm's own settings are of no use without it. */
+const showSwarmSettings = () =>
+  $("page-new").classList.toggle("no-swarm", !$("n-match").hidden && matchMode === "pvp" && !duelSwarm);
 
 function setMap(type: Topology | "random", size: MapSize, level: NebulaLevel): void {
   mapType = type;
@@ -135,7 +193,9 @@ function difficultyName(p: SwarmPowers): string {
 
 const describePowers = (p: SwarmPowers) =>
   `Swarm: ${p.growth * 100}% spawn rate, ${p.speed}c fleets, acts every ${p.thinkEvery} years, ` +
-  `${p.nests} nest${p.nests > 1 ? "s" : ""}. Battles at ${p.battle * 100}% speed.`;
+  `${p.nests} nest${p.nests > 1 ? "s" : ""}. ${describeBattle(p)}`;
+
+const describeBattle = (p: SwarmPowers) => `Battles at ${p.battle * 100}% speed.`;
 
 const encodePowers = (p: SwarmPowers) =>
   presetOf(p) ?? POWER_KEYS.map((k) => p[k]).join("_");
@@ -179,15 +239,20 @@ const randomSeed = () => 1 + Math.floor(Math.random() * 99999);
 // ------------------------------------------------------------------- menus
 
 /** The new game page is also where a host chooses the settings of a match. */
-const PAGES = ["menu", "new", "help", "end", "multi", "host", "join", "lobby"] as const;
+const PAGES = ["menu", "new", "help", "end", "multi", "host", "join"] as const;
 type Page = (typeof PAGES)[number];
 const HUD = ["sector", "clock", "order-types", "log", "report"];
 
 function showPage(page: Page): void {
   holdRaze(false);
-  if (!["host", "join", "lobby"].includes(page)) lobby.leave();
+  if (!["host", "join"].includes(page)) lobby.leave();
+  // The other player has the result by now.
+  if (over && page !== "end") match.stop();
   for (const p of PAGES) $(`page-${p}`).hidden = p !== page;
-  $("m-continue").hidden = $("m-keys").hidden = !started || over;
+  const playing = started && !over;
+  $("m-continue").hidden = $("m-keys").hidden = !playing;
+  $("m-leave").hidden = !playing || !forTwo;
+  $("m-new").hidden = $("m-multi").hidden = playing && forTwo;
   $("m-linked").hidden = started || !linkedSeed;
   if (page === "new") {
     seedInput.value = "";
@@ -209,6 +274,8 @@ function showSettings(hosting: boolean): void {
   $("new-title").textContent = hosting ? "Match Settings" : "New Game";
   $("n-start").hidden = hosting;
   $("n-host").hidden = !hosting;
+  $("n-match").hidden = !hosting;
+  showSwarmSettings();
   $("n-back").dataset.back = hosting ? "multi" : "";
   showPage("new");
 }
@@ -219,26 +286,18 @@ function goBack(target: string | undefined): void {
 }
 
 const lobby = new Lobby({
-  connected(s) {
-    $("l-title").textContent = "Connected";
-    $("l-text").textContent = `${mapName(s.topology, s.size)}, ${difficultyName(s.powers)}, sector ${s.seed}. ` +
-      "Playing the match together is not part of the game yet.";
-    showPage("lobby");
-    bleep();
-  },
-  lost() {
-    $("l-title").textContent = "Connection Lost";
-    $("l-text").textContent = "The other player left, or the connection failed.";
-    bleep();
-  },
+  hosted: (guest, settings) => startMatch(new LocalMatch(settings, guest)),
+  joined: (host, { welcome, update }) => startMatch(new RemoteMatch(host, welcome, update)),
 });
+// So that the other player hears of it at once.
+addEventListener("pagehide", () => match.stop());
 
-function closeOverlay(nextSpeed: number): void {
+function closeOverlay(nextSpeed: number | null): void {
   $("overlay").hidden = true;
   updateMusic();
   for (const id of HUD) $(id).inert = false;
   (document.activeElement as HTMLElement | null)?.blur();
-  setSpeed(nextSpeed);
+  if (nextSpeed !== null) setSpeed(nextSpeed);
 }
 
 /** Pausing or opening the menu keeps the game's music. Hidden tabs are silent. */
@@ -246,10 +305,10 @@ const updateMusic = () => setMusic(document.hidden ? null : started && !over ? "
 document.addEventListener("visibilitychange", updateMusic);
 
 function openMenu(): void {
-  menuSpeed = client.speed;
+  menuSpeed = forTwo ? null : client.speed;
   drag = aim = preview = null;
   showTip(null, 0, 0);
-  setSpeed(0);
+  if (!forTwo) setSpeed(0);
   showPage("menu");
 }
 
@@ -261,10 +320,24 @@ function toggleSound(): void {
 const showSound = () => ($("m-sound").textContent = `Sound: ${isMuted() ? "Off" : "On"}`);
 
 function setSpeed(s: number): void {
-  if (s > 0) resumeSpeed = s;
+  // A guest can only resume, at the host's speed.
+  if (s > 0 && !match.hosting) {
+    if (client.speed > 0) return;
+    s = resumeSpeed;
+  }
   client.setSpeed(s);
+  refreshSpeed();
+}
+
+/** The other player may have changed it. */
+function refreshSpeed(): void {
+  const { speed } = client;
+  if (speed > 0) resumeSpeed = speed;
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-speed]"))
-    b.setAttribute("aria-pressed", String(Number(b.dataset.speed) === s));
+    b.setAttribute("aria-pressed", String(Number(b.dataset.speed) === speed));
+  $("clock-note").textContent = !forTwo || over ? ""
+    : match.quiet() ? "Waiting for the other player…"
+    : speed ? "" : "Paused. Either player can resume.";
 }
 
 function setFraction(f: number): void {
@@ -273,19 +346,30 @@ function setFraction(f: number): void {
     b.setAttribute("aria-pressed", String(Number(b.dataset.fraction) === f));
 }
 
-function finish(won: boolean): void {
+function finish(title: string, text: string): void {
   over = true;
   bleep();
-  aim = preview = null;
+  drag = aim = preview = null;
   showTip(null, 0, 0);
-  setSpeed(0);
-  $("e-title").textContent = won ? "Victory" : "Defeat";
-  const years = Math.round(view.time);
-  const home = view.systems[view.home].name;
-  $("e-text").textContent = won
-    ? `The last swarm nest was destroyed. The war took ${years} years.`
-    : `The swarm took ${home} after ${years} years.`;
+  refreshSpeed();
+  $("e-title").textContent = title;
+  $("e-text").textContent = text;
+  $("e-new").textContent = forTwo ? "New Match" : "New Game";
+  $("e-again").hidden = forTwo;
   showPage("end");
+}
+
+/** How the match ended, for this player. */
+function ending(): string {
+  const years = Math.round(view.time);
+  const name = (id: number) => view.systems[id].name;
+  if (client.outcome === "won")
+    return client.settings.mode === "pvp" ? `Your opponent lost ${name(view.rival!)} after ${years} years.`
+      : `The last swarm nest was destroyed. The war took ${years} years.`;
+  const { owner } = view.known(view.home);
+  // The news of a teammate's fall has not reached us by light.
+  if (owner === HUMAN) return `Your teammate lost ${name(view.rival!)} after ${years} years.`;
+  return `${owner === SWARM ? "The swarm" : "Your opponent"} took ${name(view.home)} after ${years} years.`;
 }
 
 function order(from: number, trip: Trip): void {
@@ -314,13 +398,26 @@ const canSend = (from: number, to: number) =>
 // ------------------------------------------------------------------ panels
 
 const year = (t: number) => (FIRST_YEAR + t).toFixed(1);
-const FACTION = ["Uninhabited", "Human", "Swarm"];
+const otherName = () => (view.allied ? "Teammate" : "Opponent");
+const factionName = (o: number) =>
+  o === NEUTRAL ? "Uninhabited" : o === SWARM ? "Swarm" : o === OTHER ? otherName() : forTwo ? "Yours" : "Human";
+/** Goes before "ships". */
+const shipsOf = (o: number) =>
+  o === SWARM ? "swarm" : o === OTHER ? otherName().toLowerCase() : forTwo ? "own" : "human";
 
 function describe(g: Garrison): string {
-  if (g.human > 0 && g.swarm > 0)
-    return `${Math.ceil(g.human)} human v ${Math.ceil(g.swarm)} swarm`;
+  const battle = contested(g, view.allied);
+  const count = (side: typeof HUMAN | typeof SWARM | typeof OTHER) => {
+    const n = g[SHIPS[side]];
+    const whose = side === HUMAN && forTwo ? "yours" : shipsOf(side);
+    return n > 0 ? [`${battle ? Math.ceil(n) : Math.round(n)} ${whose}`] : [];
+  };
+  if (battle) {
+    const players = [...count(HUMAN), ...count(OTHER)];
+    return [...(view.allied ? [players.join(" + ")] : players), ...count(SWARM)].join(" v ");
+  }
   if (g.owner === NEUTRAL) return "empty";
-  return g.owner === HUMAN ? `${Math.round(g.human)} human` : `${Math.round(g.swarm)} swarm`;
+  return [...count(HUMAN), ...count(OTHER), ...count(SWARM)].join(" + ") || `0 ${shipsOf(g.owner)}`;
 }
 
 function refresh(): void {
@@ -328,12 +425,27 @@ function refresh(): void {
   $("year").textContent = year(view.time);
   const owners = view.systems.map((s) => view.known(s.id).owner);
   const count = (o: number) => owners.filter((x) => x === o).length;
-  $("held").textContent = `${count(HUMAN)} human, ${count(SWARM)} swarm`;
+  const held = ([HUMAN, OTHER, SWARM] as const)
+    .filter((o) => (o === OTHER ? forTwo : o === HUMAN || client.settings.swarm));
+  const inWords = held.map((o) => `${count(o)} ${o === HUMAN && forTwo ? "yours" : shipsOf(o)}`).join(", ");
+  if (held.length < 3) $("held").textContent = inWords;
+  else {
+    // No room for words. The legend below explains the colours.
+    $("held").replaceChildren(...held.flatMap((o, k) => {
+      const n = document.createElement("span");
+      n.textContent = String(count(o));
+      n.style.color = factionColor(o);
+      return k ? [" / ", n] : [n];
+    }));
+    $("held").title = inWords;
+  }
+  refreshSpeed();
   sectorChart.update({
     now: view.tick,
     knownTick: p.totals.start,
     at: (t) => view.pastTotals(t) ?? {
       human: p.totals.human[t - p.totals.start], swarm: p.totals.swarm[t - p.totals.start],
+      other: p.totals.other[t - p.totals.start],
     },
   });
   refreshLog();
@@ -347,7 +459,7 @@ function refreshReport(id: number): void {
   const seen = view.known(id);
   $("r-name").textContent = s.name;
   const owner = $("r-owner");
-  owner.textContent = FACTION[seen.owner];
+  owner.textContent = factionName(seen.owner);
   owner.style.setProperty("--c", factionColor(seen.owner));
   $("r-dist").textContent = id === view.home ? "Command" : `${s.dist.toFixed(1)} LY`;
   $("r-light").textContent =
@@ -377,7 +489,7 @@ function refreshReport(id: number): void {
       .filter((f) => f.to === id && f.arriveTick > view.tick)
       .map((f) => ({
         tick: f.arriveTick,
-        text: `${f.observed ? "" : "~"}${f.ships} ${f.side === HUMAN ? "human" : "swarm"} ships` +
+        text: `${f.observed ? "" : "~"}${f.ships} ${shipsOf(f.side)} ships` +
           (f.onward.length ? `, on to ${view.systems[f.onward[f.onward.length - 1]].name}` : ""),
       })),
   ].sort((a, b) => a.tick - b.tick);
@@ -394,7 +506,10 @@ function refreshReport(id: number): void {
   const commandable = view.commandable(p, id);
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-fraction]")) b.disabled = !commandable;
   const razeButton = $<HTMLButtonElement>("r-raze");
-  razeButton.disabled = !commandable || id === view.home ||
+  // Only for the owner, though ships at a teammate's system can be commanded.
+  const ours = [view.tick, view.tick + Math.round(view.schedule(id, id).exec / DT)]
+    .some((t) => view.expected(p, id, t).owner === HUMAN);
+  razeButton.disabled = !commandable || id === view.home || (view.allied && !ours) ||
     view.pendingOrders().some((o) => o.from === id && o.task.kind === "raze");
   if (razeButton.disabled) holdRaze(false);
   razeButton.title = `Hold to stop production here for ${RULES.razeYears} years, whoever holds the system. ` +
@@ -419,16 +534,18 @@ function eventText(e: SimEvent): string {
   const at = view.systems[e.at].name;
   const to = e.to === undefined ? "" : view.systems[e.to].name;
   switch (e.kind) {
-    case "colonised": return `${at} settled`;
-    case "captured": return `${at} captured`;
-    case "lost": return `${at} lost to the swarm`;
-    case "swarm-spread": return `Swarm settles ${at}`;
+    case "taken": {
+      if (e.side === HUMAN) return e.before === NEUTRAL ? `${at} settled` : `${at} captured`;
+      const who = factionName(e.side!);
+      if (e.before === NEUTRAL) return `${who} settles ${at}`;
+      if (e.before === HUMAN) return `${at} lost to the ${who.toLowerCase()}`;
+      return `${who} captures ${at}`;
+    }
     case "battle": return `Battle at ${at}`;
-    case "held": return `${at} held`;
+    case "held": return e.side === HUMAN ? `${at} held` : `${factionName(e.side!)} holds ${at}`;
     case "launch":
-    case "relay": return `${e.ships} ships: ${at} to ${to}`;
+    case "relay": return `${e.ships} ${e.side === HUMAN ? "ships" : shipsOf(e.side!)}: ${at} to ${to}`;
     case "halted": return `${e.ships} ships for ${to} join battle at ${at}`;
-    case "swarm-launch": return `${e.ships} swarm: ${at} to ${to}`;
     case "standing":
       return e.to === undefined ? `${at} ends standing order` : `${at} begins sending to ${to}`;
     case "razed": return `${at} razed`;
@@ -436,18 +553,30 @@ function eventText(e: SimEvent): string {
   }
 }
 
-/** Leaves out routine relays, and swarm launches not aimed at us. */
+/** Ships of anyone else setting off. */
+const incomingLaunch = (e: SimEvent) => e.kind === "launch" && e.side !== HUMAN;
+/** Leaves out routine relays, and launches of others not aimed at us. */
 const relevant = (e: SimEvent) =>
-  e.kind !== "relay" &&
-  (e.kind !== "swarm-launch" || view.known(e.to!).owner === HUMAN);
-const ALERTS = new Set(["lost", "battle", "swarm-launch", "halted", "order-failed"]);
+  e.kind !== "relay" && (!incomingLaunch(e) || view.known(e.to!).owner === HUMAN);
+/** Whether it is bad news for us. */
+function alarming(e: SimEvent): boolean {
+  switch (e.kind) {
+    case "halted":
+    case "order-failed": return true;
+    case "taken": return e.before === HUMAN || (view.allied && e.before === OTHER);
+    case "launch": return e.side === SWARM || (e.side === OTHER && !view.allied);
+    // Others also fight without us.
+    case "battle": return view.allied || (view.past(e.at, e.tick)?.human ?? 1) > 0;
+    default: return false;
+  }
+}
 let logKey = "";
 /** Reports that arrived up to this tick have had their sound. */
 let heardTick = 0;
 
 function refreshLog(): void {
   const reports = view.events().filter(relevant);
-  if (reports.some((e) => e.seenTick > heardTick && ALERTS.has(e.kind))) bleep();
+  if (reports.some((e) => e.seenTick > heardTick && alarming(e))) bleep();
   heardTick = view.tick;
   const events = reports.slice(-7).reverse();
   const key = seed + events.map((e) => `${e.kind}${e.tick}${e.at}`).join();
@@ -462,8 +591,8 @@ function refreshLog(): void {
     what.textContent = eventText(e);
     b.append(when, what);
     b.title = `${eventText(e)}\nHappened ${year(e.tick * DT)}, seen ${year(e.seenTick * DT)}`;
-    b.classList.toggle("alert", ALERTS.has(e.kind));
-    b.onclick = () => select(e.kind === "swarm-launch" ? e.to! : e.at);
+    b.classList.toggle("alert", alarming(e));
+    b.onclick = () => select(incomingLaunch(e) ? e.to! : e.at);
     li.append(b);
     return li;
   });
@@ -499,11 +628,11 @@ function forecast(from: number, trip: Trip): string {
   const plan = view.schedule(from, trip);
   const { to } = trip;
   const names = plan.stops.slice(0, -1).map((s) => view.systems[s.id].name);
-  const blocked = plan.stops.slice(0, -1).find((s) => !passable(view.expected(p, s.id, s.tick)));
+  const blocked = plan.stops.slice(0, -1).find((s) => !passable(view.expected(p, s.id, s.tick), HUMAN, view.allied));
   const via = [
     ...(names.length ? [`Via ${names.join(", ")}`] : []),
     ...(plan.lost >= 0.05 ? [`Nebula          +${plan.lost.toFixed(1)} yr, included below`] : []),
-    ...(blocked ? [`Stops at ${view.systems[blocked.id].name}: swarm expected`] : []),
+    ...(blocked ? [`Stops at ${view.systems[blocked.id].name}: ${view.rival !== null && !view.allied ? "enemy" : "swarm"} expected`] : []),
   ];
   if (orderType === "standing") {
     const reserve = Math.round(view.systems[from].capacity * (1 - fraction));
@@ -689,14 +818,20 @@ for (const b of document.querySelectorAll<HTMLButtonElement>("[data-size]"))
 for (const b of document.querySelectorAll<HTMLButtonElement>("[data-nebulas]"))
   b.onclick = () => setMap(mapType, mapSize, b.dataset.nebulas as NebulaLevel);
 
+for (const b of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))
+  b.onclick = () => setMatchMode(b.dataset.mode as "pvp" | "coop", duelSwarm);
+$("n-swarm").onchange = () => setMatchMode(matchMode, $<HTMLInputElement>("n-swarm").checked);
+
 $("menu").onclick = openMenu;
+$("m-leave").onclick = leaveMatch;
 $("m-continue").onclick = () => closeOverlay(menuSpeed);
 $("m-linked").onclick = () => {
   setPowers(linkedPowers);
   setMap(linkedMap, linkedSize, linkedNebulas);
   startGame(linkedSeed);
 };
-$("m-new").onclick = $("e-new").onclick = () => showSettings(false);
+$("m-new").onclick = () => showSettings(false);
+$("e-new").onclick = () => (forTwo ? showPage("multi") : showSettings(false));
 $("m-multi").onclick = () => showPage("multi");
 $("x-host").onclick = () => showSettings(true);
 $("x-join").onclick = () => {
@@ -704,7 +839,7 @@ $("x-join").onclick = () => {
   lobby.prepareJoin();
 };
 $("n-host").onclick = () => {
-  const settings = chosenSettings(Number(seedInput.value) || randomSeed());
+  const settings = chosenSettings(Number(seedInput.value) || randomSeed(), matchMode);
   showPage("host");
   void lobby.host(settings);
 };
@@ -731,25 +866,25 @@ document.addEventListener("click", (e) => {
 
 // -------------------------------------------------------------------- loop
 
-let last = performance.now();
 let lastRefresh = 0;
+/** The last one in which the bot had its turn. */
+let botYear = 0;
 
 function frame(now: number): void {
-  // Drop time after a stall.
-  const elapsed = Math.min(0.1, (now - last) / 1000);
-  last = now;
   if (!over) {
-    const lastYear = Math.floor(view.time);
-    sync(elapsed);
-    if (AUTOPLAY && Math.floor(view.time) > lastYear) strategist(view);
-    if (client.outcome) finish(client.outcome === "won");
+    match.sync();
+    if (AUTOPLAY && Math.floor(view.time) > botYear) {
+      botYear = Math.floor(view.time);
+      strategist(view);
+    }
+    if (client.outcome) finish(client.outcome === "won" ? "Victory" : "Defeat", ending());
   }
   if (now - lastRefresh > 120) {
     lastRefresh = now;
     refresh();
   }
   map.draw({
-    view, projection: view.project(horizon), time: view.time + client.fraction,
+    view, projection: view.project(horizon), time: over ? view.time : match.time(),
     selected, hovered, aim, preview,
   });
   requestAnimationFrame(frame);
@@ -759,6 +894,7 @@ if (AUTOPLAY) document.querySelector("#sector h1")!.append(" (bot playing)");
 setFraction(0.5);
 setPowers(linkedPowers);
 setMap(linkedMap, linkedSize, linkedNebulas);
+setMatchMode("pvp", false);
 $("m-linked").textContent = `Play Sector ${linkedSeed} (${difficultyName(linkedPowers)}` +
   `${linkedMap === "disc" && linkedSize === "standard" ? "" : `, ${mapName(linkedMap, linkedSize)}`})`;
 newGame(linkedSeed || randomSeed());

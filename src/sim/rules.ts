@@ -9,8 +9,34 @@
 export const NEUTRAL = 0;
 export const HUMAN = 1;
 export const SWARM = 2;
-export type Owner = 0 | 1 | 2;
-export type Side = 1 | 2;
+/** The second player. To each player's client, itself is HUMAN and the other one is OTHER. */
+export const OTHER = 3;
+export type Owner = 0 | 1 | 2 | 3;
+export type Side = 1 | 2 | 3;
+export type Player = typeof HUMAN | typeof OTHER;
+
+/** Alone against the swarm, against each other, or together against the swarm. */
+export type Mode = "solo" | "pvp" | "coop";
+
+/** Ships of each side in one place. */
+export interface Ships {
+  human: number;
+  swarm: number;
+  other: number;
+}
+const SIDES = [HUMAN, SWARM, OTHER] as const;
+export const SHIPS = { [HUMAN]: "human", [SWARM]: "swarm", [OTHER]: "other" } as const satisfies Record<Side, keyof Ships>;
+
+/** Whether two owners are the same or, in a coop match, both players. */
+export const friendly = (a: Owner, b: Owner, allied: boolean): boolean =>
+  a === b || (allied && a !== NEUTRAL && a !== SWARM && b !== NEUTRAL && b !== SWARM);
+
+const foesOf = (g: Ships, side: Side, allied: boolean): number =>
+  SIDES.reduce((sum, s) => (friendly(side, s, allied) ? sum : sum + g[SHIPS[s]]), 0);
+
+/** Whether there is a battle. */
+export const contested = (g: Ships, allied: boolean): boolean =>
+  (g.swarm > 0 && (g.human > 0 || g.other > 0)) || (!allied && g.human > 0 && g.other > 0);
 
 /** Shapes of the sector. */
 export const TOPOLOGIES = ["disc", "ring", "holes", "clusters", "triangle", "midway"] as const;
@@ -92,7 +118,7 @@ export const RULES = {
   lethality: 0.35,
   /** Constant extra attrition, so that even battles end. */
   skirmish: 0.6,
-  start: { [HUMAN]: 50, [SWARM]: 50 } as Record<Side, number>,
+  start: { [HUMAN]: 50, [SWARM]: 50, [OTHER]: 50 } as Record<Side, number>,
   /** Years without production after a system is razed. */
   razeYears: 25,
   /** Smallest group a standing order sends, as a share of capacity. */
@@ -130,10 +156,8 @@ export const DIFFICULTIES = {
 } satisfies Record<string, SwarmPowers>;
 export type Difficulty = keyof typeof DIFFICULTIES;
 
-export interface Garrison {
+export interface Garrison extends Ships {
   owner: Owner;
-  human: number;
-  swarm: number;
   /** Tick at which production resumes after a raze. */
   razed: number;
 }
@@ -144,27 +168,46 @@ export interface Economy {
   rate: number;
 }
 
-/** One tick of spawning or fighting, in place. */
-export function advance(g: Garrison, eco: Economy, powers: SwarmPowers, tick: number): void {
-  if (g.human > 0 && g.swarm > 0) {
-    const h = g.human;
-    const s = g.swarm;
-    const dt = DT * powers.battle;
-    g.human = Math.max(0, h - (RULES.lethality * s + RULES.skirmish) * dt);
-    g.swarm = Math.max(0, s - (RULES.lethality * h + RULES.skirmish) * dt);
-    return;
+/** Each side splits its fire among its enemies by their numbers. Allies share losses as if they were one side. */
+function fight(g: Garrison, battle: number, allied: boolean): void {
+  const before: Ships = { human: g.human, swarm: g.swarm, other: g.other };
+  for (const side of SIDES) {
+    const own = before[SHIPS[side]];
+    if (own <= 0) continue;
+    let loss = 0;
+    let team = 0;
+    for (const s of SIDES) {
+      if (friendly(side, s, allied)) team += before[SHIPS[s]];
+      else if (before[SHIPS[s]] > 0) loss += RULES.lethality * before[SHIPS[s]] * (own / foesOf(before, s, allied));
+    }
+    g[SHIPS[side]] = Math.max(0, own - (loss + RULES.skirmish * (own / team)) * (DT * battle));
   }
+}
+
+/** One tick of spawning or fighting, in place. */
+export function advance(g: Garrison, eco: Economy, powers: SwarmPowers, tick: number, allied = false): void {
+  if (contested(g, allied)) return fight(g, powers.battle, allied);
   if (tick <= g.razed) return;
   if (g.owner === HUMAN && g.human < eco.capacity)
     g.human = Math.min(eco.capacity, g.human + eco.rate * DT);
+  else if (g.owner === OTHER && g.other < eco.capacity)
+    g.other = Math.min(eco.capacity, g.other + eco.rate * DT);
   else if (g.owner === SWARM && g.swarm < eco.capacity)
     g.swarm = Math.min(eco.capacity, g.swarm + eco.rate * powers.growth * DT);
 }
 
-/** Hands the system to whoever is left standing, if that is not the owner. */
-export function settle(g: Garrison): void {
-  if (g.human > 0 && g.swarm <= 0) g.owner = HUMAN;
-  else if (g.swarm > 0 && g.human <= 0) g.owner = SWARM;
+/**
+ * Hands the system to whoever is left standing, if that is not the owner. Between allies it goes to the
+ * one with more ships, except that a Command stays with its player, `home`.
+ */
+export function settle(g: Garrison, allied = false, home?: Player): void {
+  if (contested(g, allied)) return;
+  if (g.swarm > 0) g.owner = SWARM;
+  else if (g.human > 0 || g.other > 0) {
+    if (allied && home) g.owner = home;
+    else if (g.human !== g.other) g.owner = g.human > g.other ? HUMAN : OTHER;
+    else if (g.owner !== OTHER) g.owner = HUMAN;
+  }
 }
 
 /** Whole ships that an order for `fraction` of the garrison would launch. */
@@ -179,23 +222,26 @@ export interface Trip {
 
 export const legs = (trip: Trip): number[] => [...(trip.via ?? []), trip.to];
 
-/** Whether human ships can fly on from a system. */
-export const passable = (g: Garrison): boolean => g.swarm <= 0 && g.owner !== SWARM;
+/** Whether a player's ships can fly on from a system. */
+export const passable = (g: Garrison, side: Player = HUMAN, allied = false): boolean =>
+  foesOf(g, side, allied) <= 0 && (g.owner === NEUTRAL || friendly(g.owner, side, allied));
 
 /**
  * Lands the fleets that reach a system in the same tick. Returns those that fly on: they leave the
- * garrison and the ownership as they are. If the swarm is there, all stay and fight.
+ * garrison and the ownership as they are. If an enemy is there, all stay and fight.
  */
 export function land<F extends { side: Side; ships: number; onward: number[] }>(
-  g: Garrison, fleets: F[],
+  g: Garrison, fleets: F[], allied = false,
 ): F[] {
-  for (const f of fleets) if (f.side === SWARM) g.swarm += f.ships;
-  const open = passable(g);
+  for (const f of fleets) if (!f.onward.length) g[SHIPS[f.side]] += f.ships;
+  const { owner, human, swarm, other } = g;
+  // Judged on what was there before any of them stopped, so that their order does not matter.
+  const there = { owner, human, swarm, other, razed: 0 };
   const onward: F[] = [];
   for (const f of fleets) {
-    if (f.side !== HUMAN) continue;
-    if (open && f.onward.length) onward.push(f);
-    else g.human += f.ships;
+    if (!f.onward.length) continue;
+    if (f.side !== SWARM && passable(there, f.side, allied)) onward.push(f);
+    else g[SHIPS[f.side]] += f.ships;
   }
   return onward;
 }
@@ -210,9 +256,11 @@ export interface Policy extends Trip {
  * Ships a standing order launches right now, or 0. It waits until a worthwhile
  * group has gathered, and never sends ships out of a battle.
  */
-export function surplus(g: Garrison, eco: Economy, policy: Policy | null): number {
-  if (!policy || g.owner !== HUMAN || g.swarm > 0) return 0;
-  const excess = g.human - eco.capacity * policy.keep;
+export function surplus(
+  g: Garrison, eco: Economy, policy: Policy | null, side: Player = HUMAN, allied = false,
+): number {
+  if (!policy || !friendly(g.owner, side, allied) || foesOf(g, side, allied) > 0) return 0;
+  const excess = g[SHIPS[side]] - eco.capacity * policy.keep;
   return excess >= eco.capacity * RULES.relayBatch ? Math.floor(excess + 1e-9) : 0;
 }
 

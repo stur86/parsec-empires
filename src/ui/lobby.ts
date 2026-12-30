@@ -1,19 +1,14 @@
+import type { HostMessage } from "../net/match";
 import { Peer } from "../net/peer";
 import type { Settings } from "../sim/protocol";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const area = (id: string) => $<HTMLTextAreaElement>(id);
 
-/** The first thing the host sends. */
-interface Hello {
-  settings: Settings;
-}
-
+/** Both take over the connection. */
 interface Hooks {
-  /** Both players are there. The host's settings are the match's. */
-  connected(settings: Settings): void;
-  /** After it was made. */
-  lost(): void;
+  hosted(guest: Peer, settings: Settings): void;
+  joined(host: Peer, first: Required<HostMessage>): void;
 }
 
 /** The pages where two players exchange codes, and the connection that comes of it. */
@@ -112,28 +107,27 @@ export class Lobby {
 
   private follow(peer: Peer): void {
     this.peer = peer;
-    let connected = false;
     const { settings } = this;
-    const start = (s: Settings) => {
-      if (connected) return;
-      connected = true;
-      this.hooks.connected(s);
-    };
     if (settings)
       peer.onopen = () => {
-        peer.send({ settings } satisfies Hello);
-        start(settings);
+        this.peer = null;
+        this.hooks.hosted(peer, settings);
       };
-    else peer.onmessage = (m) => start((m as Hello).settings);
+    else
+      peer.onmessage = (m) => {
+        const { welcome, update } = m as HostMessage;
+        if (!welcome) return;
+        this.peer = null;
+        this.hooks.joined(peer, { welcome, update });
+      };
     peer.onclose = () => {
       this.peer = null;
-      if (connected) this.hooks.lost();
-      else if (settings) this.hostFailed("Could not connect. Try again with a new code. Some networks do not allow direct connections.");
+      if (settings) this.hostFailed("Could not connect. Try again with a new code. Some networks do not allow direct connections.");
       else $("j-status").textContent = "The host has left.";
     };
   }
 
-  /** Ends the connection, or the wait for one. */
+  /** Ends the wait for the other player. */
   leave(): void {
     this.visit++;
     this.peer?.close();

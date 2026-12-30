@@ -1,4 +1,4 @@
-import { distance, mulberry32, type StarSystem } from "./map";
+import { distance, mulberry32, type SectorMap, type StarSystem } from "./map";
 import { NEBULAS, RULES, type NebulaLevel } from "./rules";
 
 interface Place {
@@ -64,8 +64,13 @@ export function progress(lane: Lane, time: number): number {
   return (at + left) / lane.length;
 }
 
-/** Nebulas across the lanes of a sector. They do not depend on the generator of the sector, nor affect it. */
-export function generateNebulas(seed: number, systems: readonly StarSystem[], level: NebulaLevel): Lobe[] {
+/**
+ * Nebulas across the lanes of a sector, mirrored if the sector is.
+ * They do not depend on the generator of the sector, nor affect it.
+ */
+export function generateNebulas(
+  seed: number, { systems, rival, mirror }: Pick<SectorMap, "systems" | "rival" | "mirror">, level: NebulaLevel,
+): Lobe[] {
   const { lobes, radius, stretch, apart, clearing } = RULES.nebula;
   const rng = mulberry32(seed ^ 0x6eb01a);
   const within = (low: number, high: number) => low + (high - low) * rng();
@@ -90,8 +95,12 @@ export function generateNebulas(seed: number, systems: readonly StarSystem[], le
     });
     // Command itself stays in the open.
     if (depth(cloud, systems[0]) > -clearing) continue;
+    if (rival !== null && depth(cloud, systems[rival]) > -clearing) continue;
     centres.push(centre);
     all.push(...cloud);
+    if (!mirror) continue;
+    centres.push(mirror(centre));
+    all.push(...cloud.map((l) => ({ ...mirror(l), r: l.r })));
   }
   return all;
 }

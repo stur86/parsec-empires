@@ -3,7 +3,7 @@
  * the same light delay as a person does.
  */
 import { distance } from "./map";
-import { DT, HUMAN, NEUTRAL, SWARM, type Trip } from "./rules";
+import { DT, friendly, HUMAN, NEUTRAL, SWARM, type Garrison, type Owner, type Trip } from "./rules";
 import type { CommandView } from "./view";
 
 export type Bot = (view: CommandView) => void;
@@ -31,12 +31,15 @@ export const naive: Bot = (v) => {
 /** Plans on projections: rescues, concentrates, and moves reserves forward, with or without routes and razing. */
 const plan = (routes: boolean, razing: boolean): Bot => (v) => {
   const p = v.project(45);
+  // The swarm, and a player who is not an ally.
+  const hostile = (o: Owner) => o !== NEUTRAL && !friendly(o, HUMAN, v.allied);
+  const foes = (g: Garrison) => g.swarm + (v.allied ? 0 : g.other);
   const pendingFrom = new Set(v.pendingOrders().map((o) => o.from));
   const inbound = (to: number) =>
     p.fleets.some((f) => f.side === HUMAN && f.to === to && f.arriveTick > v.tick);
   const execTick = (i: number) => v.tick + Math.round(v.systems[i].dist / DT);
   const ready = v.systems.filter(
-    (s) => v.commandable(p, s.id) && !pendingFrom.has(s.id) && v.known(s.id).swarm <= 0,
+    (s) => v.commandable(p, s.id) && !pendingFrom.has(s.id) && foes(v.known(s.id)) <= 0,
   );
   const used = new Set<number>();
   const strength = (i: number) => v.expected(p, i, execTick(i)).human;
@@ -48,7 +51,7 @@ const plan = (routes: boolean, razing: boolean): Bot => (v) => {
   // Which of ours are projected to fall? Help only if it can arrive in time.
   for (const s of v.systems) {
     if (v.known(s.id).owner !== HUMAN) continue;
-    const fall = p.series[s.id].owner.findIndex((o) => o === SWARM);
+    const fall = p.series[s.id].owner.findIndex(hostile);
     if (fall < 0) continue;
     const deadline = p.start[s.id] + fall;
     let helped = false;
@@ -80,12 +83,12 @@ const plan = (routes: boolean, razing: boolean): Bot => (v) => {
 
   // Attack where the neighbours together clearly outnumber the projection.
   const targets = v.systems
-    .filter((s) => v.known(s.id).owner === SWARM && !inbound(s.id))
+    .filter((s) => hostile(v.known(s.id).owner) && !inbound(s.id))
     .map((s) => {
       const from = s.near.filter((n) => !used.has(n) && ready.some((r) => r.id === n));
       const force = from.reduce((sum, n) => sum + strength(n) * 0.8, 0);
       const latest = Math.max(0, ...from.map((n) => v.schedule(n, s.id).arriveTick));
-      const defence = v.expected(p, s.id, latest).swarm;
+      const defence = foes(v.expected(p, s.id, latest));
       return { id: s.id, from, force, defence };
     })
     .filter((t) => t.from.length && t.force > t.defence * 1.5 + 10)
@@ -98,7 +101,7 @@ const plan = (routes: boolean, razing: boolean): Bot => (v) => {
 
   // Full rear systems pass their surplus towards the front.
   const front = v.systems.filter(
-    (s) => v.known(s.id).owner === HUMAN && s.near.some((n) => v.known(n).owner === SWARM),
+    (s) => v.known(s.id).owner === HUMAN && s.near.some((n) => hostile(v.known(n).owner)),
   );
   if (!front.length) return;
   const toFront = (i: number) => Math.min(...front.map((f) => distance(f, v.systems[i])));

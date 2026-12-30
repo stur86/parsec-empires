@@ -1,7 +1,7 @@
 import { distance, routes, type StarSystem } from "./map";
 import {
-  advance, detachment, DT, HUMAN, land, legs, raze, RULES, settle, surplus, SWARM,
-  travelTicks, type Garrison, type Policy, type Side, type SwarmPowers, type Trip,
+  advance, detachment, DT, friendly, HUMAN, land, legs, OTHER, raze, RULES, settle, SHIPS, surplus, SWARM,
+  travelTicks, type Garrison, type Player, type Policy, type Ships, type SwarmPowers, type Trip,
 } from "./rules";
 import { progress, type Lane, type Lobe } from "./nebula";
 import { delays } from "./protocol";
@@ -21,19 +21,23 @@ export interface Projection {
   series: History[];
   /** Observed fleets, and launches that should result from orders sent. */
   fleets: (Fleet & { observed: boolean })[];
-  totals: { start: number; human: number[]; swarm: number[] };
+  totals: { start: number; human: number[]; swarm: number[]; other: number[] };
   endTick: number;
 }
 
-/** What a view is drawn from: a player's Client, or the Sim itself on the server, for bots and in tests. */
+/** What a view is drawn from: a player's Client, their Seat on the server, or the Sim itself. */
 export interface Source {
   readonly systems: readonly StarSystem[];
   readonly home: number;
+  /** Command of the other player, if there is one. */
+  readonly rival: number | null;
+  /** Whether that is a friend. */
+  readonly allied: boolean;
   readonly nebulas: readonly Lobe[];
   readonly powers: SwarmPowers;
   readonly tick: number;
   readonly history: readonly History[];
-  readonly totals: { human: readonly number[]; swarm: readonly number[] };
+  readonly totals: { human: readonly number[]; swarm: readonly number[]; other: readonly number[] };
   readonly fleets: readonly Fleet[];
   readonly landed: readonly Fleet[];
   readonly orders: readonly Order[];
@@ -70,6 +74,12 @@ export class CommandView {
   }
   get home(): number {
     return this.record.home;
+  }
+  get rival(): number | null {
+    return this.record.rival;
+  }
+  get allied(): boolean {
+    return this.record.allied;
   }
   get nebulas(): readonly Lobe[] {
     return this.record.nebulas;
@@ -117,13 +127,14 @@ export class CommandView {
 
   private at(i: number, t: number): Garrison {
     const h = this.record.history[i];
-    return { owner: h.owner[t], human: h.human[t], swarm: h.swarm[t], razed: h.razed[t] };
+    return { owner: h.owner[t], human: h.human[t], swarm: h.swarm[t], other: h.other[t], razed: h.razed[t] };
   }
 
   /** Total strength at a tick old enough for the whole sector to be seen. */
-  pastTotals(tick: number): { human: number; swarm: number } | null {
+  pastTotals(tick: number): Ships | null {
     if (tick < 0 || tick > Math.max(0, this.record.tick - this.maxDelay)) return null;
-    return { human: this.record.totals.human[tick], swarm: this.record.totals.swarm[tick] };
+    const { human, swarm, other } = this.record.totals;
+    return { human: human[tick], swarm: swarm[tick], other: other[tick] };
   }
 
   /** Orders whose execution, or failure, has not been seen yet. */
@@ -174,7 +185,7 @@ export class CommandView {
   /**
    * Best guess from known information only: each system runs on from its last
    * seen state, fleets seen in flight arrive, orders already sent get carried
-   * out. The swarm is not assumed to do anything it has not been seen doing.
+   * out. Nobody else is assumed to do anything they have not been seen doing.
    */
   project(horizonYears: number): Projection {
     const endTick = this.record.tick + Math.round(horizonYears / DT);
@@ -187,7 +198,7 @@ export class CommandView {
     const state = this.systems.map((_, i) => this.known(i));
     const policies = this.systems.map((_, i) => this.knownPolicy(i));
     const series: History[] = state.map((g, i) => ({
-      owner: [g.owner], human: [g.human], swarm: [g.swarm], razed: [g.razed], policy: [policies[i]],
+      owner: [g.owner], human: [g.human], swarm: [g.swarm], other: [g.other], razed: [g.razed], policy: [policies[i]],
     }));
     const fleets: Projection["fleets"] = this.fleets()
       .map(({ x: _x, y: _y, age: _age, ...f }) => ({ ...f, observed: true }));
@@ -199,10 +210,10 @@ export class CommandView {
     };
     fleets.forEach(expect);
     let guessId = 0;
-    const depart = (from: number, stops: number[], ships: number, t: number) => {
+    const depart = (from: number, stops: number[], ships: number, t: number, side: Player = HUMAN) => {
       const [to, ...onward] = stops;
       const f = {
-        id: --guessId, side: HUMAN as Side, from, to, onward, ships, departTick: t,
+        id: --guessId, side, from, to, onward, ships, departTick: t,
         arriveTick: t + this.legTicks(from, to),
         observed: false,
       };
@@ -213,27 +224,29 @@ export class CommandView {
     const due = new Map<number, Order[]>();
     for (const o of pending) due.set(o.execTick, [...(due.get(o.execTick) ?? []), o]);
 
+    const { allied, home, rival } = this;
     const first = Math.min(...start);
     for (let t = first + 1; t <= endTick; t++) {
       const landing = arrivals.get(t);
       for (let i = 0; i < n; i++) {
         if (t <= start[i]) continue;
         const g = state[i];
-        advance(g, this.systems[i], this.record.powers, t);
+        advance(g, this.systems[i], this.record.powers, t, allied);
         if (landing?.some((f) => f.to === i))
-          for (const f of land(g, landing.filter((f) => f.to === i))) depart(i, f.onward, f.ships, t);
-        settle(g);
-        if (g.owner !== HUMAN) policies[i] = null;
+          for (const f of land(g, landing.filter((f) => f.to === i), allied))
+            depart(i, f.onward, f.ships, t, f.side as Player);
+        settle(g, allied, i === home ? HUMAN : i === rival ? OTHER : undefined);
+        if (!friendly(g.owner, HUMAN, allied)) policies[i] = null;
       }
       for (const o of due.get(t) ?? []) {
         const g = state[o.from];
-        if (g.owner !== HUMAN) continue;
+        if (!friendly(g.owner, HUMAN, allied)) continue;
         if (o.task.kind === "standing") {
           policies[o.from] = o.task.policy;
           continue;
         }
         if (o.task.kind === "raze") {
-          raze(g, t);
+          if (g.owner === HUMAN) raze(g, t);
           continue;
         }
         const ships = detachment(g.human, o.task.fraction);
@@ -243,7 +256,7 @@ export class CommandView {
       }
       for (let i = 0; i < n; i++) {
         if (t <= start[i]) continue;
-        const ships = surplus(state[i], this.systems[i], policies[i]);
+        const ships = surplus(state[i], this.systems[i], policies[i], HUMAN, allied);
         if (!ships) continue;
         state[i].human -= ships;
         depart(i, legs(policies[i]!), ships, t);
@@ -255,6 +268,7 @@ export class CommandView {
         s.owner.push(g.owner);
         s.human.push(g.human);
         s.swarm.push(g.swarm);
+        s.other.push(g.other);
         s.razed.push(g.razed);
         s.policy.push(policies[i]);
       }
@@ -264,7 +278,7 @@ export class CommandView {
     const flown: Fleet[] = this.record.landed.filter((f) => f.arriveTick <= this.knownTick(f.to));
     flown.push(...fleets);
     const zeros = () => new Array<number>(endTick - first + 1).fill(0);
-    const totals = { start: first, human: zeros(), swarm: zeros() };
+    const totals = { start: first, human: zeros(), swarm: zeros(), other: zeros() };
     // One system at a time, then one fleet at a time: much faster than tick by tick.
     for (let i = 0; i < n; i++) {
       const past = this.record.history[i];
@@ -272,14 +286,16 @@ export class CommandView {
       for (let t = first; t < start[i]; t++) {
         totals.human[t - first] += past.human[t];
         totals.swarm[t - first] += past.swarm[t];
+        totals.other[t - first] += past.other[t];
       }
       for (let t = start[i]; t <= endTick; t++) {
         totals.human[t - first] += next.human[t - start[i]];
         totals.swarm[t - first] += next.swarm[t - start[i]];
+        totals.other[t - first] += next.other[t - start[i]];
       }
     }
     for (const f of flown) {
-      const sum = f.side === HUMAN ? totals.human : totals.swarm;
+      const sum = totals[SHIPS[f.side]];
       const end = Math.min(f.arriveTick - 1, endTick);
       for (let t = Math.max(first, f.departTick); t <= end; t++) sum[t - first] += f.ships;
     }
@@ -292,13 +308,13 @@ export class CommandView {
   expected(p: Projection, i: number, tick: number): Garrison {
     const s = p.series[i];
     const k = Math.min(Math.max(0, tick - p.start[i]), s.owner.length - 1);
-    return { owner: s.owner[k], human: s.human[k], swarm: s.swarm[k], razed: s.razed[k] };
+    return { owner: s.owner[k], human: s.human[k], swarm: s.swarm[k], other: s.other[k], razed: s.razed[k] };
   }
 
-  /** Whether an order sent now is expected to find a human garrison. */
+  /** Whether an order sent now is expected to find a system of ours, or ships of ours at a friend's. */
   commandable(p: Projection, i: number): boolean {
-    if (this.known(i).owner === HUMAN) return true;
-    return this.expected(p, i, this.record.tick + this.delay[i]).owner === HUMAN;
+    const ours = (g: Garrison) => g.owner === HUMAN || (g.human >= 1 && friendly(g.owner, HUMAN, this.allied));
+    return ours(this.known(i)) || ours(this.expected(p, i, this.tick + this.delay[i]));
   }
 
   /** The fastest trip between two systems. */

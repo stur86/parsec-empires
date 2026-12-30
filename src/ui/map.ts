@@ -1,4 +1,4 @@
-import { DT, HUMAN, legs, NEUTRAL, SWARM, type Side, type Trip } from "../sim/rules";
+import { contested, DT, legs, NEUTRAL, OTHER, SHIPS, SWARM, type Side, type Trip } from "../sim/rules";
 import type { StarSystem } from "../sim/map";
 import { depth, type Lobe } from "../sim/nebula";
 import type { ObservedFleet, Projection, CommandView } from "../sim/view";
@@ -47,6 +47,8 @@ export class MapRenderer {
   /** Dots of the nebulas, for one lattice spacing. */
   private dots: { lobes: readonly Lobe[]; spacing: number; at: Dot[] } | null = null;
   private tick = -1;
+  /** Ticks between the last two pictures of the fleets. More than one for a guest, who gets fewer updates. */
+  private span = 1;
   private now = new Map<number, ObservedFleet>();
   private before = new Map<number, ObservedFleet>();
 
@@ -136,6 +138,7 @@ export class MapRenderer {
     if (view.tick === this.tick) return;
     this.before = this.now;
     this.now = new Map(view.fleets().map((f) => [f.id, f]));
+    this.span = this.tick < 0 ? 1 : Math.max(1, view.tick - this.tick);
     this.tick = view.tick;
   }
 
@@ -266,14 +269,14 @@ export class MapRenderer {
   }
 
   private fleets(ctx: CanvasRenderingContext2D, { view, projection, time }: Scene): void {
-    const alpha = Math.min(1, Math.max(0, time / DT - view.tick));
+    const alpha = Math.min(1, Math.max(0, (time / DT - view.tick) / this.span));
     for (const f of projection.fleets) {
       const a = view.systems[f.from];
       const b = view.systems[f.to];
       const [ax, ay] = this.toScreen(a.x, a.y);
       const [bx, by] = this.toScreen(b.x, b.y);
       const heading = Math.atan2(by - ay, bx - ax);
-      const color = f.side === HUMAN ? COLORS.human : COLORS.swarm;
+      const color = factionColor(f.side);
       const tick = time / DT;
       const flying = tick >= f.departTick && tick < f.arriveTick;
       const place = view.position(f, tick);
@@ -313,7 +316,7 @@ export class MapRenderer {
     }
   }
 
-  /** Human fleets are arrowheads, swarm fleets are clusters. */
+  /** Our fleets are arrowheads, the other player's are chevrons, and the swarm's are clusters. */
   private fleetIcon(
     ctx: CanvasRenderingContext2D, side: Side, x: number, y: number, heading: number,
     color: string, solid: boolean,
@@ -324,7 +327,15 @@ export class MapRenderer {
     ctx.fillStyle = ctx.strokeStyle = color;
     ctx.lineWidth = 1.2;
     ctx.beginPath();
-    if (side === HUMAN) {
+    if (side === OTHER) {
+      ctx.moveTo(8, 0);
+      ctx.lineTo(-3, 6);
+      ctx.lineTo(-7, 6);
+      ctx.lineTo(1, 0);
+      ctx.lineTo(-7, -6);
+      ctx.lineTo(-3, -6);
+      ctx.closePath();
+    } else if (side !== SWARM) {
       ctx.moveTo(8, 0);
       ctx.lineTo(-6, 5);
       ctx.lineTo(-3, 0);
@@ -392,6 +403,15 @@ export class MapRenderer {
       ctx.beginPath();
       ctx.arc(x, y, core * 0.4, 0, Math.PI * 2);
       ctx.fill();
+    } else if (g.owner === OTHER) {
+      const r = core * 0.5;
+      ctx.fillStyle = COLORS.bg;
+      ctx.beginPath();
+      ctx.moveTo(x, y - r);
+      ctx.lineTo(x + r, y);
+      ctx.lineTo(x, y + r);
+      ctx.lineTo(x - r, y);
+      ctx.fill();
     }
     const razed = guess.razed > view.tick;
     const seenRazed = g.razed > Math.max(0, view.knownTick(id));
@@ -408,23 +428,26 @@ export class MapRenderer {
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
-    if (id === view.home) {
-      ctx.strokeStyle = COLORS.ink;
+    if (id === view.home || id === view.rival) {
+      ctx.strokeStyle = id === view.home ? COLORS.ink : COLORS.other;
       ctx.strokeRect(x - core - 3, y - core - 3, core * 2 + 6, core * 2 + 6);
     }
 
     const ring = outer + 4;
-    if (g.human > 0 && g.swarm > 0) {
-      // Battle: the ring splits by share of the ships present.
-      const share = (g.human / (g.human + g.swarm)) * Math.PI * 2;
+    const battle = contested(g, view.allied);
+    if (battle) {
+      // The ring splits by share of the ships present.
+      const total = g.human + g.other + g.swarm;
+      let from = -Math.PI / 2;
       ctx.lineWidth = 3;
-      for (const [c, a, b] of [
-        [COLORS.human, 0, share], [COLORS.swarm, share, Math.PI * 2],
-      ] as const) {
-        ctx.strokeStyle = c;
+      for (const side of ["human", "other", "swarm"] as const) {
+        if (g[side] <= 0) continue;
+        const to = from + (g[side] / total) * Math.PI * 2;
+        ctx.strokeStyle = COLORS[side];
         ctx.beginPath();
-        ctx.ellipse(x, y, ring, ring * TILT, 0, a - Math.PI / 2, b - Math.PI / 2);
+        ctx.ellipse(x, y, ring, ring * TILT, 0, from, to);
         ctx.stroke();
+        from = to;
       }
     } else if (guess.owner !== g.owner) {
       // Believed to have changed hands already, not confirmed.
@@ -455,9 +478,13 @@ export class MapRenderer {
     }
 
     const below = y + outer * TILT + 11;
+    const sides = view.allied ? [g.human + g.other, g.swarm] : [g.human, g.other, g.swarm];
     const count =
-      g.human > 0 && g.swarm > 0 ? `${Math.ceil(g.human)} v ${Math.ceil(g.swarm)}`
-      : g.owner === NEUTRAL ? "" : String(Math.round(g.owner === HUMAN ? g.human : g.swarm));
+      battle ? sides.filter((n) => n > 0).map(Math.ceil).join(" v ")
+      : g.owner === NEUTRAL ? ""
+      // Allies share a system.
+      : g.human > 0 && g.other > 0 ? `${Math.round(g.human)} + ${Math.round(g.other)}`
+      : String(Math.round(g[SHIPS[g.owner]]));
     this.label(ctx, s.name, x, y - outer * TILT - 9, g.owner === NEUTRAL ? COLORS.dim : COLORS.ink);
     if (count) this.label(ctx, count, x, below, COLORS.ink, 12);
   }

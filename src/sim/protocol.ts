@@ -4,7 +4,7 @@
  */
 import type { StarSystem } from "./map";
 import type { Lobe } from "./nebula";
-import { lightTicks, type MapSize, type NebulaLevel, type Owner, type Policy, type SwarmPowers, type Topology } from "./rules";
+import { lightTicks, type MapSize, type Mode, type NebulaLevel, type Owner, type Policy, type SwarmPowers, type Topology } from "./rules";
 import type { Fleet, Order, SimEvent, Task } from "./sim";
 
 export interface Settings {
@@ -13,19 +13,27 @@ export interface Settings {
   topology: Topology;
   size: MapSize;
   nebulas: NebulaLevel;
+  mode: Mode;
+  /** Always true except in some duels. */
+  swarm: boolean;
 }
 
-/** What never changes during a match. The map is sent, since browsers may round differently when generating it. */
+/**
+ * What never changes during a match, as one player has it. The map is sent, since browsers may round differently
+ * when generating it.
+ */
 export interface Welcome {
   settings: Settings;
   systems: StarSystem[];
   home: number;
+  /** The other player's Command. */
+  rival: number | null;
   nebulas: readonly Lobe[];
 }
 
 export type Action =
   | { kind: "order"; from: number; task: Task }
-  /** Years per second. 0 pauses. */
+  /** Years per second. 0 pauses. The second player can only pause and resume. */
   | { kind: "speed"; speed: number };
 
 /** Client to server. */
@@ -43,6 +51,7 @@ export interface HistoryRuns {
   owner: Runs<Owner>;
   human: Runs<number>;
   swarm: Runs<number>;
+  other: Runs<number>;
   razed: Runs<number>;
   policy: Runs<Policy | null>;
 }
@@ -68,7 +77,7 @@ export interface Update {
   since: number;
   /** One per system. */
   history: HistoryRuns[];
-  totals: { human: Runs<number>; swarm: Runs<number> };
+  totals: { human: Runs<number>; swarm: Runs<number>; other: Runs<number> };
   events: SimEvent[];
 }
 
