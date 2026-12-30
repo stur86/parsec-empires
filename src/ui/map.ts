@@ -1,5 +1,6 @@
 import { DT, HUMAN, legs, NEUTRAL, SWARM, type Side, type Trip } from "../sim/rules";
 import type { StarSystem } from "../sim/map";
+import { depth, type Lobe } from "../sim/nebula";
 import type { ObservedFleet, Projection, CommandView } from "../sim/view";
 import { COLORS, factionColor, fit, FONT } from "./theme";
 
@@ -43,6 +44,8 @@ export class MapRenderer {
   private reach: Place = { x: 0, y: 0 };
   private w = 0;
   private h = 0;
+  /** Dots of the nebulas, for one lattice spacing. */
+  private dots: { lobes: readonly Lobe[]; spacing: number; at: Dot[] } | null = null;
   private tick = -1;
   private now = new Map<number, ObservedFleet>();
   private before = new Map<number, ObservedFleet>();
@@ -118,6 +121,7 @@ export class MapRenderer {
     this.w = w;
     this.h = h;
     this.track(scene.view);
+    this.nebulas(ctx, scene.view.nebulas);
     this.rings(ctx, scene.view);
     this.links(ctx, scene);
     this.relays(ctx, scene);
@@ -133,6 +137,32 @@ export class MapRenderer {
     this.before = this.now;
     this.now = new Map(view.fleets().map((f) => [f.id, f]));
     this.tick = view.tick;
+  }
+
+  /** Dots on a hexagonal lattice, smaller and darker towards the edge. */
+  private nebulas(ctx: CanvasRenderingContext2D, lobes: readonly Lobe[]): void {
+    if (!lobes.length) return;
+    // Halved each time the zoom doubles, which keeps the dots of the coarser lattice in place.
+    // Never wider than a quarter light year, or small nebulas would lose their shape from afar.
+    const spacing = Math.min(0.25, 2 ** Math.round(Math.log2(10 / this.zoom)));
+    if (this.dots?.lobes !== lobes || this.dots.spacing !== spacing)
+      this.dots = { lobes, spacing, at: lattice(lobes, spacing) };
+    // Tiny dots look fainter than they are.
+    ctx.globalAlpha = Math.min(0.75, Math.max(0.42, 2.6 / (spacing * this.zoom)));
+    COLORS.nebula.forEach((color, shade) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      for (const d of this.dots!.at) {
+        if (d.shade !== shade) continue;
+        const [x, y] = this.toScreen(d.x, d.y);
+        if (x < -5 || y < -5 || x > this.w + 5 || y > this.h + 5) continue;
+        const r = d.size * spacing * this.zoom * 0.3;
+        ctx.moveTo(x + r, y);
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+      }
+      ctx.fill();
+    });
+    ctx.globalAlpha = 1;
   }
 
   private rings(ctx: CanvasRenderingContext2D, view: CommandView): void {
@@ -244,9 +274,10 @@ export class MapRenderer {
       const [bx, by] = this.toScreen(b.x, b.y);
       const heading = Math.atan2(by - ay, bx - ax);
       const color = f.side === HUMAN ? COLORS.human : COLORS.swarm;
-      const u = (time / DT - f.departTick) / (f.arriveTick - f.departTick);
-      const flying = u >= 0 && u < 1;
-      const [gx, gy] = [ax + (bx - ax) * u, ay + (by - ay) * u];
+      const tick = time / DT;
+      const flying = tick >= f.departTick && tick < f.arriveTick;
+      const place = view.position(f, tick);
+      const [gx, gy] = this.toScreen(place.x, place.y);
 
       const seen = f.observed ? this.now.get(f.id) : undefined;
       if (seen) {
@@ -474,4 +505,34 @@ export class MapRenderer {
     ctx.fillStyle = color;
     ctx.fillText(text, x, y);
   }
+}
+
+interface Dot extends Place {
+  size: number;
+  /** Index of its colour. */
+  shade: number;
+}
+
+/** Points of a hexagonal lattice inside the nebulas, as seen on the tilted map. */
+function lattice(lobes: readonly Lobe[], spacing: number): Dot[] {
+  const dots: Dot[] = [];
+  const shades = COLORS.nebula.length;
+  const rowHeight = (spacing * Math.sqrt(3)) / 2 / TILT;
+  const left = Math.min(...lobes.map((l) => l.x - l.r));
+  const right = Math.max(...lobes.map((l) => l.x + l.r));
+  const top = Math.min(...lobes.map((l) => l.y - l.r));
+  const bottom = Math.max(...lobes.map((l) => l.y + l.r));
+  for (let row = Math.floor(top / rowHeight); row * rowHeight <= bottom; row++) {
+    const shift = row / 2;
+    for (let i = Math.floor(left / spacing - shift); (i + shift) * spacing <= right; i++) {
+      const p = { x: (i + shift) * spacing, y: row * rowHeight };
+      // A slow ripple, so that the edge does not look like circles.
+      const ripple = 0.12 * (Math.sin(p.x * 4.1 + p.y * 1.7) + Math.sin(p.y * 3.3 - p.x * 2.3));
+      const deep = depth(lobes, p) + ripple;
+      const size = Math.min(1, deep / 0.7);
+      if (size <= 0.12) continue;
+      dots.push({ ...p, size, shade: Math.min(shades - 1, Math.floor((deep / 1.2) * shades)) });
+    }
+  }
+  return dots;
 }

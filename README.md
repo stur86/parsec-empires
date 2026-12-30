@@ -14,7 +14,8 @@ bun run typecheck
 ```
 
 `?seed=7&swarm=hard&map=ring` in the address picks a sector, a difficulty and a map type (`disc`, `ring`,
-`holes`, `clusters`, `triangle` or `midway`). `&size=large` or `&size=huge` makes it bigger, and `&auto` lets a bot play.
+`holes`, `clusters`, `triangle` or `midway`). `&size=large` or `&size=huge` makes it bigger,
+`&nebulas=few` or `&nebulas=many` adds nebulas, and `&auto` lets a bot play.
 
 ## Rules
 
@@ -25,7 +26,8 @@ bun run typecheck
 - Fleets jump up to 5 LY: human ones at 0.6c, swarm ones slower.
 - In battle, each side loses ships in proportion to the other's numbers. The survivor takes the system.
   Battles are slower on lower difficulties, which leaves more time to react but does not change who wins.
-- Orders can name any system. Ships take the shortest route, passing through friendly and empty systems
+- Ships of both sides cross nebulas at half speed. Light and orders are not slowed.
+- Orders can name any system. Ships take the fastest route, passing through friendly and empty systems
   without changing them. If the swarm is at a stop, they stay and fight, and the rest of the trip is cancelled.
 - An instant order sends a share of the ships once.
 - A standing order sends everything above a reserve to another system, in groups (sending 25% keeps
@@ -41,6 +43,7 @@ bun run typecheck
 | --- | --- |
 | `src/sim/rules.ts` | Every tunable number, and what happens within one system |
 | `src/sim/sim.ts` | Actual state, history, fleets, orders in transit |
+| `src/sim/nebula.ts` | Nebulas, and how they slow the jumps through them |
 | `src/sim/swarm.ts` | The enemy |
 | `src/sim/view.ts` | `CommandView`: what Command can see, and projections |
 | `src/sim/bots.ts` | Bots for balancing |
@@ -59,7 +62,7 @@ the swarm does something not yet seen. The tests check both.
 
 `bun run balance [games] [variants,...] [bots,...]` plays many sectors in
 parallel. A variant is a difficulty with optional changes, such as
-`hard+growth=1.1+nests=2` or `hard+map=ring+size=large`. The difficulties are in `DIFFICULTIES` in
+`hard+growth=1.1+nests=2` or `hard+map=ring+size=large+nebulas=few`. The difficulties are in `DIFFICULTIES` in
 `src/sim/rules.ts`.
 
 Wins over 60 sectors:
@@ -83,3 +86,5 @@ Those are for the standard disc. The `router` bot, which sends reserves along wh
 | `midway` | 93% | 83% | 291 years |
 | `disc`, large | 100% | | 154 years |
 | `disc`, huge | 100% | | 199 years |
+| `disc`, few nebulas | 100% | 100% | 122 years |
+| `disc`, many nebulas | 100% | 97% | 124 years |

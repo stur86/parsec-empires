@@ -20,6 +20,10 @@ export type Topology = (typeof TOPOLOGIES)[number];
 export const MAP_SIZES = { standard: 1, large: 1.6, huge: 2.4 };
 export type MapSize = keyof typeof MAP_SIZES;
 
+/** Nebulas per system. */
+export const NEBULAS = { none: 0, few: 0.15, many: 0.35 };
+export type NebulaLevel = keyof typeof NEBULAS;
+
 /** What a generated sector must satisfy, so that no region is cut off. */
 export interface Layout {
   systems: number;
@@ -68,6 +72,19 @@ export const RULES = {
     triangle: { distance: 8, radius: 3.6, width: 2.6 },
     /** Three discs in a row, joined by straight corridors. No nest starts in the central one. */
     midway: { distance: 10.4, radius: 3.2, central: 4, width: 2.6 },
+  },
+  nebula: {
+    /** Speed of ships inside, relative to open space. */
+    speed: 0.5,
+    lobes: 5,
+    /** Smallest and largest radius of a lobe, in light years. */
+    radius: [0.8, 1.4],
+    /** Farthest that the lobes spread from the middle, along each axis. */
+    stretch: 1.6,
+    /** Least distance between the middles of two nebulas. */
+    apart: 3.6,
+    /** Free space around Command. */
+    clearing: 0.6,
   },
   /** Speed of human fleets, as a fraction of light speed. */
   humanSpeed: 0.6,

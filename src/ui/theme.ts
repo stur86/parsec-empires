@@ -7,6 +7,8 @@ export const COLORS = {
   neutral: "#8d9bb0",
   ink: "#dfe7f2",
   dim: "#8d9bb0",
+  /** From the edge of a nebula to its middle. */
+  nebula: ["#5b3fa6", "#6d52b5", "#8169c4", "#9983d2", "#b3a2e0", "#cfc4ee"],
 };
 export const FONT = 'ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace';
 

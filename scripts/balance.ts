@@ -5,26 +5,26 @@
  *
  * A variant is a difficulty, optionally with changes to the swarm's powers or to
  * any other rule: normal, hard+growth=1.1, easy+nests=2+swarm.confidence=1.5
- * The map goes the same way: normal+map=ring+size=large
+ * The map goes the same way: normal+map=ring+size=large+nebulas=few
  */
 import { cpus } from "node:os";
 import { casual, naive, passive, razer, router, strategist, type Bot } from "../src/sim/bots";
 import {
-  DIFFICULTIES, DT, MAP_SIZES, RULES, TOPOLOGIES,
-  type Difficulty, type MapSize, type SwarmPowers, type Topology,
+  DIFFICULTIES, DT, MAP_SIZES, NEBULAS, RULES, TOPOLOGIES,
+  type Difficulty, type MapSize, type NebulaLevel, type SwarmPowers, type Topology,
 } from "../src/sim/rules";
 import { Sim } from "../src/sim/sim";
 import { CommandView } from "../src/sim/view";
 
 const YEARS = 400;
 const bots: Record<string, Bot> = { passive, naive, casual, strategist, router, razer };
-type Setup = { powers: SwarmPowers; topology: Topology; size: MapSize };
+type Setup = { powers: SwarmPowers; topology: Topology; size: MapSize; nebulas: NebulaLevel };
 type Result = { won: number[]; lost: number[] };
 
-function play(bot: Bot, { powers, topology, size }: Setup, first: number, last: number): Result {
+function play(bot: Bot, { powers, topology, size, nebulas }: Setup, first: number, last: number): Result {
   const r: Result = { won: [], lost: [] };
   for (let seed = first; seed <= last; seed++) {
-    const sim = new Sim(seed, powers, topology, size);
+    const sim = new Sim(seed, powers, topology, size, nebulas);
     const view = new CommandView(sim);
     while (sim.time < YEARS) {
       sim.step();
@@ -49,6 +49,7 @@ function apply(variant: string): Setup {
   const powers: SwarmPowers = { ...DIFFICULTIES[base as Difficulty] };
   let topology: Topology = "disc";
   let size: MapSize = "standard";
+  let nebulas: NebulaLevel = "none";
   for (const change of changes) {
     const [path, value] = change.split("=");
     if (path === "map") {
@@ -61,6 +62,11 @@ function apply(variant: string): Setup {
       size = value as MapSize;
       continue;
     }
+    if (path === "nebulas") {
+      if (!Object.hasOwn(NEBULAS, value)) throw new Error(`No such nebula level: ${value}`);
+      nebulas = value as NebulaLevel;
+      continue;
+    }
     const keys = path.split(".");
     const last = keys.pop()!;
     const target = keys.length || !(last in powers)
@@ -70,7 +76,7 @@ function apply(variant: string): Setup {
       throw new Error(`No such rule or not a number: ${change}`);
     target[last] = Number(value);
   }
-  return { powers, topology, size };
+  return { powers, topology, size, nebulas };
 }
 
 const median = (a: number[]) => (a.length ? a.sort((x, y) => x - y)[a.length >> 1].toFixed(0) : "-");

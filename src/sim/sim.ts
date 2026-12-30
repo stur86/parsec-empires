@@ -1,8 +1,9 @@
-import { distance, generateMap, mulberry32, type StarSystem } from "./map";
+import { generateMap, mulberry32, type StarSystem } from "./map";
+import { generateNebulas, laneBetween, type Lane, type Lobe } from "./nebula";
 import {
   advance, detachment, DIFFICULTIES, DT, HUMAN, land, legs, lightTicks, NEUTRAL, raze, RULES, settle, surplus, SWARM,
   travelTicks, type Garrison, type Owner, type Policy, type Side,
-  type MapSize, type SwarmPowers, type Topology, type Trip,
+  type MapSize, type NebulaLevel, type SwarmPowers, type Topology, type Trip,
 } from "./rules";
 import { swarmThink } from "./swarm";
 
@@ -63,6 +64,8 @@ export interface History {
 export class Sim {
   readonly systems: StarSystem[];
   readonly home: number;
+  readonly nebulas: readonly Lobe[];
+  private readonly lanes = new Map<number, Lane>();
   readonly rng: () => number;
   readonly state: Garrison[];
   readonly policies: (Policy | null)[];
@@ -82,10 +85,12 @@ export class Sim {
   constructor(
     readonly seed: number, readonly powers: SwarmPowers = DIFFICULTIES.normal,
     readonly topology: Topology = "disc", readonly size: MapSize = "standard",
+    readonly nebulaLevel: NebulaLevel = "none",
   ) {
     const map = generateMap(seed, powers.nests, topology, size);
     this.systems = map.systems;
     this.home = map.home;
+    this.nebulas = generateNebulas(seed, map.systems, nebulaLevel);
     this.rng = mulberry32(seed ^ 0x5eed);
     this.state = map.systems.map(() => ({ owner: NEUTRAL, human: 0, swarm: 0, razed: 0 }));
     this.policies = map.systems.map(() => null);
@@ -98,6 +103,14 @@ export class Sim {
 
   get time(): number {
     return this.tick * DT;
+  }
+
+  /** The way between two systems. */
+  lane(from: number, to: number): Lane {
+    const key = from * this.systems.length + to;
+    let lane = this.lanes.get(key);
+    if (!lane) this.lanes.set(key, lane = laneBetween(this.systems[from], this.systems[to], this.nebulas));
+    return lane;
   }
 
   /** Sends an order from Command. It cannot be recalled. */
@@ -135,7 +148,7 @@ export class Sim {
     const [to, ...onward] = stops;
     const fleet: Fleet = {
       id: this.nextId++, side, from, to, onward, ships, departTick: this.tick,
-      arriveTick: this.tick + travelTicks(distance(this.systems[from], this.systems[to]),
+      arriveTick: this.tick + travelTicks(this.lane(from, to).cost,
         side === HUMAN ? RULES.humanSpeed : this.powers.speed),
     };
     this.fleets.push(fleet);

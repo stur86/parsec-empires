@@ -126,6 +126,12 @@
         <button data-size="large" title="60% more systems">Large</button>
         <button data-size="huge" title="More than twice the systems">Huge</button>
       </div>
+      <div class="seg" role="group" aria-label="Nebulas">
+        <span title="Ships cross nebulas at half speed">Nebulas</span>
+        <button data-nebulas="none">None</button>
+        <button data-nebulas="few">Few</button>
+        <button data-nebulas="many">Many</button>
+      </div>
       <div class="seg">
         <span><label for="n-seed">Map seed</label></span>
         <button id="n-same"></button>
@@ -186,7 +192,7 @@
     <h2>Orders</h2>
     <ul>
       <li>Drag from one of your systems to any other, or select it and right-click the target.</li>
-      <li>Ships take the shortest route through other systems. If the swarm is at a stop, they stay there and fight.</li>
+      <li>Ships take the fastest route through other systems. If the swarm is at a stop, they stay there and fight.</li>
       <li><b>Instant</b> orders send a share of the ships once.</li>
       <li><b>Standing</b> orders keep a reserve and send every ship above it, until cleared.</li>
       <li><b>Raze</b> stops a system's production for 25 years, even if the swarm takes it. Hold the button until it fills.</li>
@@ -196,6 +202,7 @@
     <ul>
       <li>Your systems build ships up to their capacity.</li>
       <li>Send ships to an empty system to settle it.</li>
+      <li>Ships cross nebulas, the dotted clouds, at half speed. Light and orders are not slowed.</li>
       <li>In battle, the larger force destroys ships faster.</li>
     </ul>
     <h2>The swarm</h2>

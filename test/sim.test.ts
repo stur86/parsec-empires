@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { razer, router, strategist } from "../src/sim/bots";
 import { distance, generateMap, routes, wellConnected } from "../src/sim/map";
+import { depth, generateNebulas, laneBetween, progress } from "../src/sim/nebula";
 import { HOME_NAMES, NAMES } from "../src/sim/names";
 import { advance, DIFFICULTIES, DT, HUMAN, lightTicks, NEUTRAL, RULES, settle, SWARM, TOPOLOGIES, type Garrison } from "../src/sim/rules";
 import { Sim } from "../src/sim/sim";
@@ -75,6 +76,61 @@ describe("map", () => {
   test("has no repeated or overlong names to draw from", () => {
     expect(new Set(NAMES).size).toBe(NAMES.length);
     for (const n of NAMES) expect(n).toMatch(/^\S.{2,13}$/);
+  });
+});
+
+describe("nebulas", () => {
+  const a = { x: 0, y: 0 };
+  const b = { x: 4, y: 0 };
+
+  test("double the time spent inside, however the lobes overlap", () => {
+    expect(laneBetween(a, b, [{ x: 2, y: 3, r: 1 }])).toEqual({ length: 4, cost: 4, slow: [] });
+    expect(laneBetween(a, b, [{ x: 2, y: 0, r: 1 }]).cost).toBeCloseTo(6);
+    expect(laneBetween(a, b, [{ x: 2, y: 0, r: 1 }, { x: 2.5, y: 0, r: 1 }]).cost).toBeCloseTo(6.5);
+    expect(laneBetween(a, b, [{ x: 0, y: 0, r: 1 }, { x: 4, y: 0, r: 1 }]).cost).toBeCloseTo(6);
+    expect(laneBetween(b, a, [{ x: 1, y: 0.5, r: 1 }]).cost).toBeCloseTo(laneBetween(a, b, [{ x: 1, y: 0.5, r: 1 }]).cost);
+  });
+
+  test("slow a fleet at their edge and let it go at the other", () => {
+    const lane = laneBetween(a, b, [{ x: 2, y: 0, r: 1 }]);
+    // Out of 6 parts of the time: 1 to the edge, 4 inside, 1 to the end.
+    for (const [time, x] of [[0, 0], [0.5, 0.5], [1, 1], [2, 1.5], [3, 2], [5, 3], [5.5, 3.5], [6, 4]])
+      expect(progress(lane, time / 6) * 4).toBeCloseTo(x);
+  });
+
+  test("leave the sector as it is, and Command in the open", () => {
+    for (let seed = 1; seed < 15; seed++) {
+      const { systems } = generateMap(seed);
+      const lobes = generateNebulas(seed, systems, "many");
+      expect(lobes.length).toBeGreaterThan(0);
+      expect(depth(lobes, systems[0])).toBeLessThan(0);
+      expect(generateNebulas(seed, systems, "none")).toEqual([]);
+    }
+    expect(new Sim(3, DIFFICULTIES.normal, "disc", "standard", "many").systems).toEqual(new Sim(3).systems);
+  });
+
+  test("are avoided when going around is faster, and fleets land when forecast", () => {
+    let detours = 0;
+    for (let seed = 1; seed < 8; seed++) {
+      const sim = new Sim(seed, DIFFICULTIES.normal, "disc", "standard", "many");
+      const open = new CommandView(new Sim(seed));
+      sim.swarmActive = false;
+      const view = new CommandView(sim);
+      for (const s of sim.systems.slice(1)) {
+        const [trip, short] = [view.route(0, s.id), open.route(0, s.id)];
+        expect(view.schedule(0, trip).arrive).toBeLessThanOrEqual(view.schedule(0, short).arrive + 5 * DT);
+        if (JSON.stringify(trip) !== JSON.stringify(short)) detours++;
+      }
+      const to = sim.systems.find((s) => s.id && view.schedule(0, s.near.includes(0) ? s.id : 0).lost > 0);
+      if (!to || sim.state[to.id].owner !== NEUTRAL) continue;
+      const { arriveTick } = view.schedule(0, to.id);
+      view.send(0, to.id, 0.5);
+      while (sim.tick < arriveTick - 1) sim.step();
+      expect(sim.state[to.id].owner).toBe(NEUTRAL);
+      sim.step();
+      expect(sim.state[to.id].owner).toBe(HUMAN);
+    }
+    expect(detours).toBeGreaterThan(5);
   });
 });
 
@@ -167,7 +223,7 @@ describe("light speed", () => {
   });
 
   test.each([...TOPOLOGIES])("an observed fleet lies on the past light cone and never moves back, %s", (topology) => {
-    const sim = new Sim(8, DIFFICULTIES.normal, topology);
+    const sim = new Sim(8, DIFFICULTIES.normal, topology, "standard", "many");
     const view = new CommandView(sim);
     const last = new Map<number, number>();
     let checked = 0;
@@ -384,7 +440,7 @@ describe("chart scale", () => {
 
 describe("projection", () => {
   test.each([["direct", strategist], ["routed", router], ["razing", razer]])("is exact when the enemy does nothing unexpected, %s", (_, bot) => {
-    const sim = new Sim(11, { growth: 1.25, speed: 0.5, thinkEvery: 3, nests: 2, battle: 0.25 });
+    const sim = new Sim(11, { growth: 1.25, speed: 0.5, thinkEvery: 3, nests: 2, battle: 0.25 }, "disc", "standard", "few");
     sim.swarmActive = false;
     const view = new CommandView(sim);
     for (let y = 0; y < 60; y++) {

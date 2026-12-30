@@ -3,6 +3,7 @@ import {
   advance, detachment, DT, HUMAN, land, legs, lightTicks, raze, RULES, settle, surplus, SWARM,
   travelTicks, type Garrison, type Policy, type Side, type Trip,
 } from "./rules";
+import { progress, type Lobe } from "./nebula";
 import type { Fleet, History, Order, Sim, SimEvent, Task } from "./sim";
 
 export interface ObservedFleet extends Fleet {
@@ -31,13 +32,13 @@ export class CommandView {
   private cache: { key: string; value: Projection } | null = null;
   private delay: number[];
   private maxDelay: number;
-  /** Length of the shortest route between every two systems. */
-  private lengths: number[][];
+  /** Cost of the fastest route between every two systems. */
+  private costs: number[][];
 
   constructor(private readonly sim: Sim) {
     this.delay = sim.systems.map((s) => lightTicks(s.dist));
     this.maxDelay = Math.max(...this.delay);
-    this.lengths = routes(sim.systems);
+    this.costs = routes(sim.systems, (a, b) => (a === b ? 0 : sim.lane(a.id, b.id).cost));
   }
 
   get tick(): number {
@@ -51,6 +52,17 @@ export class CommandView {
   }
   get home(): number {
     return this.sim.home;
+  }
+  get nebulas(): readonly Lobe[] {
+    return this.sim.nebulas;
+  }
+
+  /** Where a fleet is at a tick of its flight. */
+  position(f: Fleet, tick: number): { x: number; y: number } {
+    const a = this.systems[f.from];
+    const b = this.systems[f.to];
+    const u = progress(this.sim.lane(f.from, f.to), (tick - f.departTick) / (f.arriveTick - f.departTick));
+    return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
   }
 
   /** Latest tick of system `i` whose light has arrived. Negative: none yet. */
@@ -113,23 +125,17 @@ export class CommandView {
     const out: ObservedFleet[] = [];
     for (const f of [...this.sim.fleets, ...this.sim.landed]) {
       if (f.departTick > this.knownTick(f.from) || f.arriveTick <= this.knownTick(f.to)) continue;
-      const a = this.systems[f.from];
-      const b = this.systems[f.to];
-      const pos = (t: number) => {
-        const u = (t - f.departTick) / (f.arriveTick - f.departTick);
-        return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
-      };
-      // Light left the fleet at t and got here now: t + distance(pos(t), home) = now.
+      // Light left the fleet at t and got here now: t + distance(position(t), home) = now.
       // Slower than light, so the left side only grows and bisection works.
       let lo = f.departTick;
       let hi = Math.min(f.arriveTick, this.sim.tick);
       for (let k = 0; k < 24; k++) {
         const mid = (lo + hi) / 2;
-        const p = pos(mid);
+        const p = this.position(f, mid);
         if (mid * DT + distance(p, this.systems[this.home]) > this.time) hi = mid;
         else lo = mid;
       }
-      out.push({ ...f, ...pos(lo), age: this.time - lo * DT });
+      out.push({ ...f, ...this.position(f, lo), age: this.time - lo * DT });
     }
     return out;
   }
@@ -277,21 +283,20 @@ export class CommandView {
     return this.expected(p, i, this.sim.tick + this.delay[i]).owner === HUMAN;
   }
 
-  /** The shortest trip between two systems. */
+  /** The fastest trip between two systems. */
   route(from: number, to: number): Trip {
     const via: number[] = [];
-    const length = (at: number, next: number) =>
-      distance(this.systems[at], this.systems[next]) + this.lengths[next][to];
+    const cost = (at: number, next: number) => this.sim.lane(at, next).cost + this.costs[next][to];
     let at = from;
     while (at !== to) {
-      at = this.systems[at].near.reduce((a, b) => (length(at, b) < length(at, a) ? b : a));
+      at = this.systems[at].near.reduce((a, b) => (cost(at, b) < cost(at, a) ? b : a));
       if (at !== to) via.push(at);
     }
     return { to, via };
   }
 
   private legTicks(from: number, to: number): number {
-    return travelTicks(distance(this.systems[from], this.systems[to]), RULES.humanSpeed);
+    return travelTicks(this.sim.lane(from, to).cost, RULES.humanSpeed);
   }
 
   send(from: number, trip: Trip | number, fraction: number): Order | null {
@@ -307,8 +312,11 @@ export class CommandView {
     const exec = Math.max(1, this.delay[from]);
     let at = from;
     let arrive = exec;
+    let lost = 0;
     const stops = (typeof trip === "number" ? [trip] : legs(trip)).map((id) => {
       arrive += this.legTicks(at, id);
+      const lane = this.sim.lane(at, id);
+      if (id !== at) lost += (lane.cost - lane.length) / RULES.humanSpeed;
       at = id;
       return { id, tick: this.sim.tick + arrive };
     });
@@ -317,6 +325,8 @@ export class CommandView {
       arrive: arrive * DT,
       confirm: (arrive + this.delay[at]) * DT,
       arriveTick: this.sim.tick + arrive,
+      /** Years that nebulas add. */
+      lost,
       stops,
     };
   }

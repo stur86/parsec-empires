@@ -207,10 +207,10 @@ function spread(points: Point[], shape: Shape): Point[] {
     i === 0 || !sums[i].n ? p : { x: sums[i].x / sums[i].n, y: sums[i].y / sums[i].n });
 }
 
-/** Shortest route between every two points, in jumps within range. */
-export function routes(points: readonly Point[]): number[][] {
+/** Cheapest route between every two points, in jumps within range. The cost of a jump is its length by default. */
+export function routes<P extends Point>(points: readonly P[], cost: (a: P, b: P) => number = distance): number[][] {
   const d = points.map((a) =>
-    points.map((b) => (distance(a, b) <= RULES.jumpRange ? distance(a, b) : Infinity)));
+    points.map((b) => (distance(a, b) <= RULES.jumpRange ? cost(a, b) : Infinity)));
   for (let k = 0; k < d.length; k++) {
     const via = d[k];
     for (const row of d) {

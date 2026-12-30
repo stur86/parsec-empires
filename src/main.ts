@@ -1,7 +1,7 @@
 import { strategist } from "./sim/bots";
 import {
-  DIFFICULTIES, DT, HUMAN, MAP_SIZES, NEUTRAL, passable, RULES, SWARM, TOPOLOGIES,
-  type Difficulty, type Garrison, type MapSize, type Policy, type SwarmPowers, type Topology, type Trip,
+  DIFFICULTIES, DT, HUMAN, MAP_SIZES, NEBULAS, NEUTRAL, passable, RULES, SWARM, TOPOLOGIES,
+  type Difficulty, type Garrison, type MapSize, type NebulaLevel, type Policy, type SwarmPowers, type Topology, type Trip,
 } from "./sim/rules";
 import { Sim, type SimEvent, type Task } from "./sim/sim";
 import { CommandView } from "./sim/view";
@@ -34,6 +34,7 @@ let powers: SwarmPowers = { ...DIFFICULTIES.normal };
 /** Also for the next game. */
 let mapType: Topology | "random" = "disc";
 let mapSize: MapSize = "standard";
+let nebulas: NebulaLevel = "none";
 /** What a drag or right-click on the map gives. */
 const ORDER_TYPES = ["instant", "standing"] as const;
 type OrderType = (typeof ORDER_TYPES)[number];
@@ -57,7 +58,7 @@ let pendingTime = 0;
 function newGame(nextSeed: number): void {
   seed = nextSeed;
   const topology = mapType === "random" ? TOPOLOGIES[Math.floor(Math.random() * TOPOLOGIES.length)] : mapType;
-  sim = new Sim(seed, { ...powers }, topology, mapSize);
+  sim = new Sim(seed, { ...powers }, topology, mapSize, nebulas);
   view = new CommandView(sim);
   horizon = Math.max(FUTURE_YEARS, Math.ceil(Math.max(...view.systems.map((s) => s.dist))) + 3);
   over = false;
@@ -78,7 +79,8 @@ function startGame(nextSeed: number): void {
   started = true;
   history.replaceState(null, "", `?seed=${seed}&swarm=${encodePowers(powers)}` +
     `${sim.topology === "disc" ? "" : `&map=${sim.topology}`}` +
-    `${sim.size === "standard" ? "" : `&size=${sim.size}`}${AUTOPLAY ? "&auto" : ""}`);
+    `${sim.size === "standard" ? "" : `&size=${sim.size}`}` +
+    `${sim.nebulaLevel === "none" ? "" : `&nebulas=${sim.nebulaLevel}`}${AUTOPLAY ? "&auto" : ""}`);
   document.body.classList.remove("title-screen");
   closeOverlay(0.5);
 }
@@ -88,13 +90,16 @@ const capitalize = (s: string) => s[0].toUpperCase() + s.slice(1);
 const mapName = (type: Topology, size: MapSize) =>
   capitalize(type) + (size === "standard" ? "" : `, ${size}`);
 
-function setMap(type: Topology | "random", size: MapSize): void {
+function setMap(type: Topology | "random", size: MapSize, level: NebulaLevel): void {
   mapType = type;
   mapSize = size;
+  nebulas = level;
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-map]"))
     b.setAttribute("aria-pressed", String(b.dataset.map === type));
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-size]"))
     b.setAttribute("aria-pressed", String(b.dataset.size === size));
+  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-nebulas]"))
+    b.setAttribute("aria-pressed", String(b.dataset.nebulas === level));
 }
 
 // Powers are kept in the address, so that a sector can be shared or reloaded.
@@ -137,6 +142,8 @@ const linkedPowers = decodePowers(new URLSearchParams(location.search).get("swar
 const linkedMap = TOPOLOGIES.find((t) => t === new URLSearchParams(location.search).get("map")) ?? "disc";
 const linkedSize = (Object.keys(MAP_SIZES) as MapSize[])
   .find((s) => s === new URLSearchParams(location.search).get("size")) ?? "standard";
+const linkedNebulas = (Object.keys(NEBULAS) as NebulaLevel[])
+  .find((n) => n === new URLSearchParams(location.search).get("nebulas")) ?? "none";
 
 function setPowers(p: SwarmPowers): void {
   powers = { ...p };
@@ -444,6 +451,7 @@ function forecast(from: number, trip: Trip): string {
   const blocked = plan.stops.slice(0, -1).find((s) => !passable(view.expected(p, s.id, s.tick)));
   const via = [
     ...(names.length ? [`Via ${names.join(", ")}`] : []),
+    ...(plan.lost >= 0.05 ? [`Nebula          +${plan.lost.toFixed(1)} yr, included below`] : []),
     ...(blocked ? [`Stops at ${view.systems[blocked.id].name}: swarm expected`] : []),
   ];
   if (orderType === "standing") {
@@ -623,15 +631,17 @@ for (const k of POWER_KEYS)
     b.onclick = () => setPowers({ ...powers, [k]: Number(b.dataset.value) });
 
 for (const b of document.querySelectorAll<HTMLButtonElement>("[data-map]"))
-  b.onclick = () => setMap(b.dataset.map as Topology | "random", mapSize);
+  b.onclick = () => setMap(b.dataset.map as Topology | "random", mapSize, nebulas);
 for (const b of document.querySelectorAll<HTMLButtonElement>("[data-size]"))
-  b.onclick = () => setMap(mapType, b.dataset.size as MapSize);
+  b.onclick = () => setMap(mapType, b.dataset.size as MapSize, nebulas);
+for (const b of document.querySelectorAll<HTMLButtonElement>("[data-nebulas]"))
+  b.onclick = () => setMap(mapType, mapSize, b.dataset.nebulas as NebulaLevel);
 
 $("menu").onclick = openMenu;
 $("m-continue").onclick = () => closeOverlay(menuSpeed);
 $("m-linked").onclick = () => {
   setPowers(linkedPowers);
-  setMap(linkedMap, linkedSize);
+  setMap(linkedMap, linkedSize, linkedNebulas);
   startGame(linkedSeed);
 };
 $("m-new").onclick = $("e-new").onclick = () => showPage("new");
@@ -645,7 +655,7 @@ seedInput.addEventListener("keydown", (e) => {
 $("n-start").onclick = () => startGame(Number(seedInput.value) || randomSeed());
 $("e-again").onclick = () => {
   setPowers(sim.powers);
-  setMap(sim.topology, sim.size);
+  setMap(sim.topology, sim.size, sim.nebulaLevel);
   startGame(seed);
 };
 for (const b of document.querySelectorAll<HTMLButtonElement>("[data-back]"))
@@ -689,7 +699,7 @@ function frame(now: number): void {
 if (AUTOPLAY) document.querySelector("#sector h1")!.append(" (bot playing)");
 setFraction(0.5);
 setPowers(linkedPowers);
-setMap(linkedMap, linkedSize);
+setMap(linkedMap, linkedSize, linkedNebulas);
 $("m-linked").textContent = `Play Sector ${linkedSeed} (${difficultyName(linkedPowers)}` +
   `${linkedMap === "disc" && linkedSize === "standard" ? "" : `, ${mapName(linkedMap, linkedSize)}`})`;
 newGame(linkedSeed || randomSeed());
