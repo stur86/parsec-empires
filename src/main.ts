@@ -40,6 +40,8 @@ let hovered: number | null = null;
 let aim: Aim | null = null;
 /** The trip that a right-click would order. */
 let preview: { from: number; trip: Trip } | null = null;
+/** System whose raze order waits for a second click. */
+let razing: number | null = null;
 let over = false;
 /** False on the title screen. */
 let started = false;
@@ -56,7 +58,7 @@ function newGame(nextSeed: number): void {
   over = false;
   setOrderType("instant");
   selected = view.home;
-  hovered = aim = preview = null;
+  hovered = aim = preview = razing = null;
   pendingTime = heardTick = 0;
   $("difficulty").textContent = difficultyName(sim.powers);
   $("difficulty").title = describePowers(sim.powers);
@@ -74,7 +76,7 @@ function startGame(nextSeed: number): void {
 }
 
 // Powers are kept in the address, so that a sector can be shared or reloaded.
-const POWER_KEYS = ["growth", "speed", "thinkEvery", "nests"] as const;
+const POWER_KEYS = ["growth", "speed", "thinkEvery", "nests", "battle"] as const;
 
 const presetOf = (p: SwarmPowers) =>
   (Object.keys(DIFFICULTIES) as Difficulty[])
@@ -87,7 +89,7 @@ function difficultyName(p: SwarmPowers): string {
 
 const describePowers = (p: SwarmPowers) =>
   `Swarm: ${p.growth * 100}% spawn rate, ${p.speed}c fleets, acts every ${p.thinkEvery} years, ` +
-  `${p.nests} nest${p.nests > 1 ? "s" : ""}`;
+  `${p.nests} nest${p.nests > 1 ? "s" : ""}. Battles at ${p.battle * 100}% speed.`;
 
 const encodePowers = (p: SwarmPowers) =>
   presetOf(p) ?? POWER_KEYS.map((k) => p[k]).join("_");
@@ -98,12 +100,13 @@ const powerButtons = (k: keyof SwarmPowers) =>
 function decodePowers(text: string | null): SwarmPowers {
   if (text && Object.hasOwn(DIFFICULTIES, text)) return { ...DIFFICULTIES[text as Difficulty] };
   const values = (text ?? "").split("_").map(Number);
+  if (values.length === 4) values.push(1); // Links from before battle speed was a setting.
   // Only values the new game page offers: anything else may not be playable.
   const valid = values.length === POWER_KEYS.length &&
     POWER_KEYS.every((k, i) => powerButtons(k).some((b) => Number(b.dataset.value) === values[i]));
   if (!valid) return { ...DIFFICULTIES.normal };
-  const [growth, speed, thinkEvery, nests] = values;
-  return { growth, speed, thinkEvery, nests };
+  const [growth, speed, thinkEvery, nests, battle] = values;
+  return { growth, speed, thinkEvery, nests, battle };
 }
 
 /** A shared or reloaded address names a sector, and the swarm's powers in it. */
@@ -270,7 +273,9 @@ function refreshReport(id: number): void {
   $("r-seen").textContent = describe(seen);
   $("r-now").textContent = describe(view.expected(p, id, view.tick));
   const rate = s.rate * (seen.owner === SWARM ? sim.powers.growth : 1);
-  $("r-eco").textContent = `${s.capacity} / ${rate.toFixed(1)}/yr`;
+  const { razed } = view.expected(p, id, view.tick);
+  $("r-eco").textContent = `${s.capacity} / ${(razed > view.tick ? 0 : rate).toFixed(1)}/yr`;
+  $("r-razed").textContent = razed > view.tick ? `none until ${year(razed * DT)}` : "";
   systemChart.update({
     now: view.tick,
     knownTick: p.start[id],
@@ -303,6 +308,13 @@ function refreshReport(id: number): void {
 
   const commandable = view.commandable(p, id);
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-fraction]")) b.disabled = !commandable;
+  if (razing !== id) razing = null;
+  const razeButton = $<HTMLButtonElement>("r-raze");
+  razeButton.disabled = !commandable || id === view.home ||
+    view.pendingOrders().some((o) => o.from === id && o.task.kind === "raze");
+  razeButton.textContent = razing === null ? "Raze" : "Confirm";
+  razeButton.title = `Stop production here for ${RULES.razeYears} years, whoever holds the system. ` +
+    `Order received in ${view.schedule(id, id).exec.toFixed(1)} yr.`;
   const { policy, confirmed } = view.intendedPolicy(id);
   const active = commandable ? policy : null;
   $<HTMLButtonElement>("r-clear").disabled = !active;
@@ -315,6 +327,7 @@ const describePolicy = (p: Policy) => `to ${view.systems[p.to].name}, keep ${p.k
 
 function describeOrder(task: Task): string {
   if (task.kind === "send") return `Order: send ${task.fraction * 100}% to ${view.systems[task.to].name}`;
+  if (task.kind === "raze") return "Order: raze";
   return task.policy ? `Order: standing ${describePolicy(task.policy)}` : "Order: clear standing order";
 }
 
@@ -334,6 +347,7 @@ function eventText(e: SimEvent): string {
     case "swarm-launch": return `${e.ships} swarm: ${at} to ${to}`;
     case "standing":
       return e.to === undefined ? `${at} ends standing order` : `${at} begins sending to ${to}`;
+    case "razed": return `${at} razed`;
     case "order-failed": return `Order failed at ${at}`;
   }
 }
@@ -380,7 +394,7 @@ function refreshLog(): void {
 
 function select(id: number | null): void {
   selected = id;
-  preview = null;
+  preview = razing = null;
   refresh();
 }
 
@@ -512,6 +526,14 @@ for (const b of document.querySelectorAll<HTMLButtonElement>("[data-order]"))
 $("r-clear").onclick = (e) => {
   if (!over && selected !== null) view.issue(selected, { kind: "standing", policy: null });
   releaseFocus($("r-clear"), e);
+  refresh();
+};
+
+$("r-raze").onclick = (e) => {
+  if (over || selected === null) return;
+  if (razing === selected) view.issue(selected, { kind: "raze" });
+  razing = razing === null ? selected : null;
+  releaseFocus($("r-raze"), e);
   refresh();
 };
 

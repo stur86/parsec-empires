@@ -69,6 +69,7 @@
       <button data-fraction="0.75" title="3">75%</button><button data-fraction="1" title="4">100%</button>
     </div>
     <div class="seg"><span>Standing</span><b id="r-standing"></b><button id="r-clear">Clear</button></div>
+    <div class="seg"><span>Production</span><b id="r-razed"></b><button id="r-raze">Raze</button></div>
   </div>
 </section>
 
@@ -134,6 +135,13 @@
         <button data-power="nests" data-value="2">2</button>
         <button data-power="nests" data-value="3">3</button>
       </div>
+      <div class="seg" role="group" aria-label="Battle speed">
+        <span title="Slower battles leave more time to react">Battle speed</span>
+        <button data-power="battle" data-value="0.1">10%</button>
+        <button data-power="battle" data-value="0.25">25%</button>
+        <button data-power="battle" data-value="0.5">50%</button>
+        <button data-power="battle" data-value="1">100%</button>
+      </div>
       <div class="seg">
         <span><label for="n-seed">Sector seed</label></span>
         <button id="n-same"></button>
@@ -159,6 +167,7 @@
       <li>Ships take the shortest route through other systems. If the swarm is at a stop, they stay there and fight.</li>
       <li><b>Instant</b> orders send a share of the ships once.</li>
       <li><b>Standing</b> orders keep a reserve and send every ship above it, until cleared.</li>
+      <li><b>Raze</b> stops a system's production for 25 years, even if the swarm takes it.</li>
       <li>Orders cannot be recalled.</li>
     </ul>
     <h2>Systems</h2>

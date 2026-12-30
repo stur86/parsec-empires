@@ -21,11 +21,13 @@ The seed can also be set under New Game, Advanced Settings.
 - Systems spawn ships at a fixed rate up to capacity. Empty ones go to whoever arrives.
 - Fleets jump up to 5 LY: human ones at 0.6c, swarm ones slower.
 - In battle, each side loses ships in proportion to the other's numbers. The survivor takes the system.
+  Battles are slower on lower difficulties, which leaves more time to react but does not change who wins.
 - Orders can name any system. Ships take the shortest route, passing through friendly and empty systems
   without changing them. If the swarm is at a stop, they stay and fight, and the rest of the trip is cancelled.
 - An instant order sends a share of the ships once.
 - A standing order sends everything above a reserve to another system, in groups (sending 25% keeps
   75% of capacity in reserve). It ends if the system falls.
+- A raze order stops a system's production for 25 years, whoever holds it. It fails if the system has already fallen.
 - Each nest acts alone on what it can see. In order of preference it settles an empty neighbour, attacks
   a human system that looks weaker or, when full, sends ships to another nest.
 - You win when you see the last nest destroyed. You lose if your home star falls.
@@ -61,7 +63,7 @@ Wins over 60 sectors:
 
 | Bot | Easy | Normal | Hard | Brutal | Plays like |
 | --- | --- | --- | --- | --- | --- |
-| `strategist` | 100% | 97% | 92% | 70% | Plans on projections, every year |
-| `casual` | 98% | 83% | 67% | 22% | The same, but looks in every five years |
-| `naive` | 5% | 3% | 0% | 0% | Treats old news as current, never defends |
+| `strategist` | 100% | 98% | 88% | 70% | Plans on projections, every year |
+| `casual` | 100% | 90% | 60% | 22% | The same, but looks in every five years |
+| `naive` | 0% | 0% | 0% | 0% | Treats old news as current, never defends |
 | `passive` | 0% | 0% | 0% | 0% | Does nothing |

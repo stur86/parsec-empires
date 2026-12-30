@@ -1,6 +1,6 @@
 import { distance, routes, type StarSystem } from "./map";
 import {
-  advance, detachment, DT, HUMAN, land, legs, lightTicks, RULES, settle, surplus, SWARM,
+  advance, detachment, DT, HUMAN, land, legs, lightTicks, raze, RULES, settle, surplus, SWARM,
   travelTicks, type Garrison, type Policy, type Side, type Trip,
 } from "./rules";
 import type { Fleet, History, Order, Sim, SimEvent, Task } from "./sim";
@@ -87,7 +87,7 @@ export class CommandView {
 
   private at(i: number, t: number): Garrison {
     const h = this.sim.history[i];
-    return { owner: h.owner[t], human: h.human[t], swarm: h.swarm[t] };
+    return { owner: h.owner[t], human: h.human[t], swarm: h.swarm[t], razed: h.razed[t] };
   }
 
   /** Total strength at a tick old enough for the whole sector to be seen. */
@@ -163,7 +163,7 @@ export class CommandView {
     const state = this.systems.map((_, i) => this.known(i));
     const policies = this.systems.map((_, i) => this.knownPolicy(i));
     const series: History[] = state.map((g, i) => ({
-      owner: [g.owner], human: [g.human], swarm: [g.swarm], policy: [policies[i]],
+      owner: [g.owner], human: [g.human], swarm: [g.swarm], razed: [g.razed], policy: [policies[i]],
     }));
     const fleets: Projection["fleets"] = this.fleets()
       .map(({ x: _x, y: _y, age: _age, ...f }) => ({ ...f, observed: true }));
@@ -192,7 +192,7 @@ export class CommandView {
       for (let i = 0; i < n; i++) {
         if (t <= start[i]) continue;
         const g = state[i];
-        advance(g, this.systems[i], this.sim.powers);
+        advance(g, this.systems[i], this.sim.powers, t);
         if (landing)
           for (const f of land(g, landing.filter((f) => f.to === i))) depart(i, f.onward, f.ships, t);
         settle(g);
@@ -204,6 +204,10 @@ export class CommandView {
         if (g.owner !== HUMAN) continue;
         if (o.task.kind === "standing") {
           policies[o.from] = o.task.policy;
+          continue;
+        }
+        if (o.task.kind === "raze") {
+          raze(g, t);
           continue;
         }
         const ships = detachment(g.human, o.task.fraction);
@@ -223,6 +227,7 @@ export class CommandView {
         series[i].owner.push(state[i].owner);
         series[i].human.push(state[i].human);
         series[i].swarm.push(state[i].swarm);
+        series[i].razed.push(state[i].razed);
         series[i].policy.push(policies[i]);
       }
     }
@@ -258,7 +263,7 @@ export class CommandView {
   expected(p: Projection, i: number, tick: number): Garrison {
     const s = p.series[i];
     const k = Math.min(Math.max(0, tick - p.start[i]), s.owner.length - 1);
-    return { owner: s.owner[k], human: s.human[k], swarm: s.swarm[k] };
+    return { owner: s.owner[k], human: s.human[k], swarm: s.swarm[k], razed: s.razed[k] };
   }
 
   /** Whether an order sent now is expected to find a human garrison. */

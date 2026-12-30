@@ -37,6 +37,8 @@ export const RULES = {
   /** Constant extra attrition, so that even battles end. */
   skirmish: 0.6,
   start: { [HUMAN]: 50, [SWARM]: 50 } as Record<Side, number>,
+  /** Years without production after a system is razed. */
+  razeYears: 25,
   /** Smallest group a standing order sends, as a share of capacity. */
   relayBatch: 0.15,
   swarm: {
@@ -50,7 +52,7 @@ export const RULES = {
   },
 };
 
-/** What the player can tune about the swarm, fixed for the length of a game. */
+/** What the player can tune, fixed for the length of a game. */
 export interface SwarmPowers {
   /** Spawn rate relative to a human system of the same size. */
   growth: number;
@@ -60,13 +62,15 @@ export interface SwarmPowers {
   thinkEvery: number;
   /** Nests at the start. */
   nests: number;
+  /** Pace of battles: scales all losses, so it changes how long they last but not who wins. */
+  battle: number;
 }
 
 export const DIFFICULTIES = {
-  easy: { growth: 0.75, speed: 0.3, thinkEvery: 5, nests: 1 },
-  normal: { growth: 0.75, speed: 0.4, thinkEvery: 3, nests: 1 },
-  hard: { growth: 1, speed: 0.4, thinkEvery: 3, nests: 1 },
-  brutal: { growth: 1.25, speed: 0.4, thinkEvery: 1.5, nests: 1 },
+  easy: { growth: 0.75, speed: 0.3, thinkEvery: 5, nests: 1, battle: 0.1 },
+  normal: { growth: 0.75, speed: 0.4, thinkEvery: 3, nests: 1, battle: 0.25 },
+  hard: { growth: 1, speed: 0.4, thinkEvery: 3, nests: 1, battle: 0.5 },
+  brutal: { growth: 1.25, speed: 0.4, thinkEvery: 1.5, nests: 1, battle: 1 },
 } satisfies Record<string, SwarmPowers>;
 export type Difficulty = keyof typeof DIFFICULTIES;
 
@@ -74,6 +78,8 @@ export interface Garrison {
   owner: Owner;
   human: number;
   swarm: number;
+  /** Tick at which production resumes after a raze. */
+  razed: number;
 }
 
 export interface Economy {
@@ -83,14 +89,16 @@ export interface Economy {
 }
 
 /** One tick of spawning or fighting, in place. */
-export function advance(g: Garrison, eco: Economy, powers: SwarmPowers): void {
+export function advance(g: Garrison, eco: Economy, powers: SwarmPowers, tick: number): void {
   if (g.human > 0 && g.swarm > 0) {
     const h = g.human;
     const s = g.swarm;
-    g.human = Math.max(0, h - (RULES.lethality * s + RULES.skirmish) * DT);
-    g.swarm = Math.max(0, s - (RULES.lethality * h + RULES.skirmish) * DT);
+    const dt = DT * powers.battle;
+    g.human = Math.max(0, h - (RULES.lethality * s + RULES.skirmish) * dt);
+    g.swarm = Math.max(0, s - (RULES.lethality * h + RULES.skirmish) * dt);
     return;
   }
+  if (tick <= g.razed) return;
   if (g.owner === HUMAN && g.human < eco.capacity)
     g.human = Math.min(eco.capacity, g.human + eco.rate * DT);
   else if (g.owner === SWARM && g.swarm < eco.capacity)
@@ -150,6 +158,10 @@ export function surplus(g: Garrison, eco: Economy, policy: Policy | null): numbe
   if (!policy || g.owner !== HUMAN || g.swarm > 0) return 0;
   const excess = g.human - eco.capacity * policy.keep;
   return excess >= eco.capacity * RULES.relayBatch ? Math.floor(excess + 1e-9) : 0;
+}
+
+export function raze(g: Garrison, tick: number): void {
+  g.razed = tick + Math.round(RULES.razeYears / DT);
 }
 
 export const travelTicks = (distance: number, speed: number): number =>

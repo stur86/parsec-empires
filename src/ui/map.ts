@@ -339,6 +339,21 @@ export class MapRenderer {
       ctx.arc(x, y, core * 0.4, 0, Math.PI * 2);
       ctx.fill();
     }
+    const razed = guess.razed > view.tick;
+    const seenRazed = g.razed > Math.max(0, view.knownTick(id));
+    if (razed || seenRazed) {
+      // Crossed out, faintly while its start or end has not been seen yet.
+      ctx.strokeStyle = COLORS.ink;
+      ctx.globalAlpha = razed && seenRazed ? 0.9 : 0.4;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (const side of [-1, 1]) {
+        ctx.moveTo(x - outer * 0.8, y - side * outer * 0.8 * TILT);
+        ctx.lineTo(x + outer * 0.8, y + side * outer * 0.8 * TILT);
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
     if (id === view.home) {
       ctx.strokeStyle = COLORS.ink;
       ctx.strokeRect(x - core - 3, y - core - 3, core * 2 + 6, core * 2 + 6);

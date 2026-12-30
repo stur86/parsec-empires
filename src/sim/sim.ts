@@ -1,6 +1,6 @@
 import { distance, generateMap, mulberry32, type StarSystem } from "./map";
 import {
-  advance, detachment, DIFFICULTIES, DT, HUMAN, land, legs, lightTicks, NEUTRAL, RULES, settle, surplus, SWARM,
+  advance, detachment, DIFFICULTIES, DT, HUMAN, land, legs, lightTicks, NEUTRAL, raze, RULES, settle, surplus, SWARM,
   travelTicks, type Garrison, type Owner, type Policy, type Side,
   type SwarmPowers, type Trip,
 } from "./rules";
@@ -18,10 +18,11 @@ export interface Fleet {
   onward: number[];
 }
 
-/** Send ships once, or replace the standing order (null: just accumulate). */
+/** Send ships once, replace the standing order (null: just accumulate), or stop production for a while. */
 export type Task =
   | ({ kind: "send"; fraction: number } & Trip)
-  | { kind: "standing"; policy: Policy | null };
+  | { kind: "standing"; policy: Policy | null }
+  | { kind: "raze" };
 
 export interface Order {
   id: number;
@@ -34,7 +35,7 @@ export interface Order {
 
 export type EventKind =
   | "colonised" | "captured" | "lost" | "swarm-spread" | "battle" | "held" | "launch"
-  | "swarm-launch" | "halted" | "order-failed" | "relay" | "standing";
+  | "swarm-launch" | "halted" | "razed" | "order-failed" | "relay" | "standing";
 
 /** Something that happened at a place and time. Command sees it later. */
 export interface SimEvent {
@@ -50,6 +51,7 @@ export interface History {
   owner: Owner[];
   human: number[];
   swarm: number[];
+  razed: number[];
   /** Human standing order in force. */
   policy: (Policy | null)[];
 }
@@ -82,12 +84,12 @@ export class Sim {
     this.systems = map.systems;
     this.home = map.home;
     this.rng = mulberry32(seed ^ 0x5eed);
-    this.state = map.systems.map(() => ({ owner: NEUTRAL, human: 0, swarm: 0 }));
+    this.state = map.systems.map(() => ({ owner: NEUTRAL, human: 0, swarm: 0, razed: 0 }));
     this.policies = map.systems.map(() => null);
-    this.state[this.home] = { owner: HUMAN, human: RULES.start[HUMAN], swarm: 0 };
+    this.state[this.home] = { owner: HUMAN, human: RULES.start[HUMAN], swarm: 0, razed: 0 };
     for (const n of map.nests)
-      this.state[n] = { owner: SWARM, human: 0, swarm: RULES.start[SWARM] };
-    this.history = map.systems.map(() => ({ owner: [], human: [], swarm: [], policy: [] }));
+      this.state[n] = { owner: SWARM, human: 0, swarm: RULES.start[SWARM], razed: 0 };
+    this.history = map.systems.map(() => ({ owner: [], human: [], swarm: [], razed: [], policy: [] }));
     this.record();
   }
 
@@ -97,7 +99,8 @@ export class Sim {
 
   /** Sends an order from Command. It cannot be recalled. */
   issue(from: number, task: Task): Order | null {
-    const trip = task.kind === "send" ? task : task.policy;
+    if (task.kind === "raze" && from === this.home) return null;
+    const trip = task.kind === "send" ? task : task.kind === "standing" ? task.policy : null;
     if (trip && !this.connected(from, legs(trip))) return null;
     if (task.kind === "send" && !(task.fraction > 0 && task.fraction <= 1)) return null;
     if (task.kind === "standing" && task.policy && !(task.policy.keep >= 0 && task.policy.keep < 1))
@@ -143,7 +146,7 @@ export class Sim {
     this.state.forEach((g, i) => {
       const owner = g.owner;
       const wasBattle = g.human > 0 && g.swarm > 0;
-      advance(g, this.systems[i], this.powers);
+      advance(g, this.systems[i], this.powers, this.tick);
       const landing = arrivals.filter((f) => f.to === i);
       const onward = land(g, landing);
       for (const f of landing)
@@ -163,6 +166,9 @@ export class Sim {
       if (ours && o.task.kind === "standing") {
         this.policies[o.from] = o.task.policy;
         this.emit("standing", o.from, o.task.policy?.to);
+      } else if (ours && o.task.kind === "raze") {
+        raze(this.state[o.from], this.tick);
+        this.emit("razed", o.from);
       } else if (!ours || o.task.kind !== "send" ||
         !this.launch(HUMAN, o.from, o.task, o.task.fraction)) this.emit("order-failed", o.from);
     }
@@ -199,6 +205,7 @@ export class Sim {
       h.owner.push(g.owner);
       h.human.push(g.human);
       h.swarm.push(g.swarm);
+      h.razed.push(g.razed);
       h.policy.push(this.policies[i]);
       human += g.human;
       swarm += g.swarm;

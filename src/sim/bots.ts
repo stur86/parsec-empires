@@ -28,8 +28,8 @@ export const naive: Bot = (v) => {
   }
 };
 
-/** Plans on projections: rescues, concentrates, and moves reserves forward, with or without routes. */
-const plan = (routes: boolean): Bot => (v) => {
+/** Plans on projections: rescues, concentrates, and moves reserves forward, with or without routes and razing. */
+const plan = (routes: boolean, razing: boolean): Bot => (v) => {
   const p = v.project(45);
   const pendingFrom = new Set(v.pendingOrders().map((o) => o.from));
   const inbound = (to: number) =>
@@ -51,9 +51,17 @@ const plan = (routes: boolean): Bot => (v) => {
     const fall = p.series[s.id].owner.findIndex((o) => o === SWARM);
     if (fall < 0) continue;
     const deadline = p.start[s.id] + fall;
+    let helped = false;
     for (const n of s.near) {
       if (used.has(n) || !ready.some((r) => r.id === n)) continue;
-      if (v.schedule(n, s.id).arriveTick < deadline) send(n, s.id, 0.7);
+      if (v.schedule(n, s.id).arriveTick >= deadline) continue;
+      send(n, s.id, 0.7);
+      helped = true;
+    }
+    if (razing && !helped && s.id !== v.home && ready.includes(s) && execTick(s.id) < deadline &&
+      v.expected(p, s.id, deadline).razed <= deadline) {
+      used.add(s.id);
+      v.issue(s.id, { kind: "raze" });
     }
   }
 
@@ -111,8 +119,9 @@ const plan = (routes: boolean): Bot => (v) => {
   }
 };
 
-export const strategist = plan(false);
-export const router = plan(true);
+export const strategist = plan(false, false);
+export const router = plan(true, false);
+export const razer = plan(true, true);
 
 /** The same plans from someone who only looks in every few years. */
 export const casual: Bot = (v) => {

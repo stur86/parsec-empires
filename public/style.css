@@ -69,7 +69,8 @@ small { color: var(--dim); font-weight: 400; font-size: 11px; margin-left: 4px; 
 #r-incoming span { display: inline-block; width: 9ch; }
 #r-orders { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
 #r-orders .seg + .seg { margin-top: 6px; }
-#r-standing { font-weight: 500; }
+#r-raze { width: 10ch; box-sizing: content-box; }
+#r-standing, #r-razed { font-weight: 500; }
 #r-standing.unconfirmed { color: var(--dim); }
 .seg { display: flex; gap: 4px; align-items: center; }
 .seg span { color: var(--dim); margin-right: auto; }

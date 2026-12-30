@@ -7,13 +7,13 @@
  * any other rule: normal, hard+growth=1.1, easy+nests=2+swarm.confidence=1.5
  */
 import { cpus } from "node:os";
-import { casual, naive, passive, router, strategist, type Bot } from "../src/sim/bots";
+import { casual, naive, passive, razer, router, strategist, type Bot } from "../src/sim/bots";
 import { DIFFICULTIES, DT, RULES, type Difficulty, type SwarmPowers } from "../src/sim/rules";
 import { Sim } from "../src/sim/sim";
 import { CommandView } from "../src/sim/view";
 
 const YEARS = 400;
-const bots: Record<string, Bot> = { passive, naive, casual, strategist, router };
+const bots: Record<string, Bot> = { passive, naive, casual, strategist, router, razer };
 type Result = { won: number[]; lost: number[] };
 
 function play(bot: Bot, powers: SwarmPowers, first: number, last: number): Result {
