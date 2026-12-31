@@ -124,6 +124,10 @@ button[aria-pressed="true"] { background: #dfe7f2; color: #070b12; border-color:
 /* Drains fast when let go. The time to hold for a skip is the one under .holding. */
 .ring .full { stroke-width: 3; stroke-dasharray: 1 2; stroke-dashoffset: 1; transition: stroke-dashoffset 0.25s linear; }
 .holding .ring .full { stroke-dashoffset: 0; transition-duration: 0.9s; }
+/* In the margin, clear of the panels and cards. */
+#version {
+  position: fixed; right: 6px; bottom: 1px; font-size: 11px; line-height: 14px; color: var(--dim); pointer-events: none;
+}
 #overlay.solid { background: rgba(4, 7, 12, 0.9); }
 #page-menu { display: grid; justify-items: center; gap: 28px; }
 #page-menu h1 { margin: 0; }

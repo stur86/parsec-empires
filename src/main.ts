@@ -1,3 +1,4 @@
+import { version } from "../package.json";
 import { strategist } from "./sim/bots";
 import {
   contested, DIFFICULTIES, DT, HUMAN, MAP_SIZES, NEBULAS, NEUTRAL, OTHER, passable, RULES, SHIPS, SWARM, TOPOLOGIES,
@@ -896,6 +897,7 @@ setFraction(0.5);
 setPowers(linkedPowers);
 setMap(linkedMap, linkedSize, linkedNebulas);
 setMatchMode("pvp", false);
+$("version").textContent = `v${version}`;
 $("m-linked").textContent = `Play Sector ${linkedSeed} (${difficultyName(linkedPowers)}` +
   `${linkedMap === "disc" && linkedSize === "standard" ? "" : `, ${mapName(linkedMap, linkedSize)}`})`;
 newGame(linkedSeed || randomSeed());
