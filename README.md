@@ -3,7 +3,7 @@
 A minimalist space strategy game with light-speed delay. You command from a single star:
 you see a system 6 light years away as it was 6 years ago, and orders take 6 years to reach it.
 
-Play it at https://stur86.github.io/parsec-empires/. Every push to `main` publishes it again.
+Play it at https://stur86.github.io/parsec-empires/. Every push to `main` publishes it again, if the tests pass.
 
 ## Run
 
@@ -112,3 +112,7 @@ Those are for the standard disc. The `router` bot, which sends reserves along wh
 | `disc`, huge | 100% | | 199 years |
 | `disc`, few nebulas | 100% | 100% | 122 years |
 | `disc`, many nebulas | 100% | 97% | 124 years |
+
+## Licence
+
+[MIT](LICENSE)
