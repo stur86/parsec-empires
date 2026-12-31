@@ -5,7 +5,7 @@ import {
 } from "./sim/rules";
 import { LocalMatch, RemoteMatch, type Match } from "./net/match";
 import type { Client } from "./sim/client";
-import type { Settings } from "./sim/protocol";
+import { MATCH_SPEED, type Settings } from "./sim/protocol";
 import type { SimEvent, Task } from "./sim/sim";
 import { CommandView } from "./sim/view";
 import { Chart, FUTURE_YEARS } from "./ui/chart";
@@ -107,9 +107,8 @@ function show(next: Match): void {
   $("difficulty").title = settings.swarm ? describePowers(client.powers) : describeBattle(client.powers);
   $("map-name").textContent = mapName(settings.topology, settings.size);
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-speed]"))
-    if (b.dataset.speed !== "0")
-      b.title = match.hosting ? `${b.dataset.speed} year${b.dataset.speed === "1" ? "" : "s"} per second`
-        : "Resume. The host sets the speed.";
+    b.hidden = forTwo && ![0, MATCH_SPEED].includes(Number(b.dataset.speed));
+  $("k-speed").hidden = forTwo;
   map.reset(view.systems, view.home);
   if (!forTwo) setSpeed(0);
   refresh();
@@ -323,12 +322,7 @@ function toggleSound(): void {
 const showSound = () => ($("m-sound").textContent = `Sound: ${isMuted() ? "Off" : "On"}`);
 
 function setSpeed(s: number): void {
-  // A guest can only resume, at the host's speed.
-  if (s > 0 && !match.hosting) {
-    if (client.speed > 0) return;
-    s = resumeSpeed;
-  }
-  client.setSpeed(s);
+  client.setSpeed(s > 0 && forTwo ? MATCH_SPEED : s);
   refreshSpeed();
 }
 
@@ -798,7 +792,7 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     setSpeed(client.speed ? 0 : resumeSpeed);
   } else if (e.key >= "1" && e.key <= "4") setFraction(Number(e.key) / 4);
-  else if (e.key === "," || e.key === ".") {
+  else if (!forTwo && (e.key === "," || e.key === ".")) {
     const k = SPEEDS.indexOf(client.speed) + (e.key === "." ? 1 : -1);
     if (k in SPEEDS) setSpeed(SPEEDS[k]);
   } else if (key === "o") setOrderType(ORDER_TYPES[(ORDER_TYPES.indexOf(orderType) + 1) % ORDER_TYPES.length]);

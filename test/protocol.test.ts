@@ -65,7 +65,7 @@ describe("a client", () => {
     [1, "solo", 0], [2, "solo", 0], [3, "coop", 1], [4, "pvp", 1],
   ] as const)("sees the same as the truth cut off by light, over a bad connection, %i %s", (seed, mode, player) => {
     const { server, session, client, view, truth } = start({ ...SETTINGS, seed: seed + 20, mode }, player);
-    server.setSpeed(1, HUMAN);
+    server.setSpeed(1);
     const rng = mulberry32(seed);
     let issued = 0;
     const issue = server.sim.issue.bind(server.sim);

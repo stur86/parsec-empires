@@ -31,9 +31,12 @@ export interface Welcome {
   nebulas: readonly Lobe[];
 }
 
+/** How fast matches for two go, in years per second. The same for both, so that neither gains from it. */
+export const MATCH_SPEED = 0.5;
+
 export type Action =
   | { kind: "order"; from: number; task: Task }
-  /** Years per second. 0 pauses. The second player can only pause and resume. */
+  /** Years per second. 0 pauses. Matches for two only pause and resume, at `MATCH_SPEED`. */
   | { kind: "speed"; speed: number };
 
 /** Client to server. */

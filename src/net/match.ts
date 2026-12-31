@@ -21,8 +21,6 @@ export interface HostMessage {
 /** A match being played on this page. */
 export interface Match {
   readonly client: Client;
-  /** Whether this page sets the speed. */
-  readonly hosting: boolean;
   /** The other player is gone. */
   onlost: () => void;
   /** Brings the client up to date. For every frame. */
@@ -37,7 +35,6 @@ export interface Match {
 /** With the server on this page: for one player, or to host another. */
 export class LocalMatch implements Match {
   readonly client: Client;
-  readonly hosting = true;
   onlost = () => {};
   private readonly server: Server;
   private last = performance.now();
@@ -98,7 +95,6 @@ export class LocalMatch implements Match {
 /** With the server on the other player's page. */
 export class RemoteMatch implements Match {
   readonly client: Client;
-  readonly hosting = false;
   onlost = () => {};
   private received = performance.now();
   private shown = 0;

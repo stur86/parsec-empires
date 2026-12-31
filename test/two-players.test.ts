@@ -3,7 +3,7 @@ import { strategist } from "../src/sim/bots";
 import { Client } from "../src/sim/client";
 import { distance, generateMap } from "../src/sim/map";
 import { depth, generateNebulas } from "../src/sim/nebula";
-import type { Settings } from "../src/sim/protocol";
+import { MATCH_SPEED, type Settings } from "../src/sim/protocol";
 import {
   advance, DIFFICULTIES, DT, HUMAN, land, NEUTRAL, OTHER, settle, SWARM, TOPOLOGIES, type Garrison, type Mode,
 } from "../src/sim/rules";
@@ -155,8 +155,8 @@ describe("a duel", () => {
     const server = new Server(settings("pvp", false));
     const { sim } = server;
     expect(sim.state.some((g) => g.owner === SWARM)).toBe(false);
-    server.setSpeed(1, HUMAN);
-    server.advance(5);
+    server.setSpeed(1);
+    server.advance(10);
     expect(server.over).toBe(false);
     sim.state[sim.rival!] = place({ owner: OTHER, human: 40 });
     server.advance(1);
@@ -184,14 +184,14 @@ describe("a duel", () => {
 describe("coop", () => {
   test("ends for both when one Command falls, or when the swarm is seen gone", () => {
     const lost = new Server(settings("coop"));
-    lost.setSpeed(1, HUMAN);
+    lost.setSpeed(1);
     lost.sim.state[lost.sim.rival!] = place({ owner: OTHER, swarm: 40 });
     lost.advance(1);
     expect(lost.sessions.map((s) => s.update().outcome)).toEqual(["lost", "lost"]);
     const won = new Server(settings("coop"));
-    won.setSpeed(1, HUMAN);
+    won.setSpeed(1);
     won.sim.state.forEach((g, i) => g.owner === SWARM && (won.sim.state[i] = place({})));
-    won.advance(40);
+    won.advance(80);
     expect(won.sessions.map((s) => s.update().outcome)).toEqual(["won", "won"]);
   });
 
@@ -233,7 +233,7 @@ test.each([["pvp"], ["coop"]] as const)("projections are exact while the others 
   expect(sim.totals.other[sim.tick]).toBeGreaterThan(200);
 });
 
-test("the host sets the speed, and the second player only pauses and resumes", () => {
+test("either player pauses and resumes a match, and neither sets its speed", () => {
   const server = new Server(settings("coop"));
   const [host, guest] = server.sessions.map((session) => ({ session, client: new Client(session.welcome()) }));
   const sync = () => [host, guest].forEach(({ session, client }) => {
@@ -245,15 +245,15 @@ test("the host sets the speed, and the second player only pauses and resumes", (
   sync();
   guest.client.setSpeed(2.5);
   sync();
-  expect(guest.client.speed).toBe(1);
+  expect([host.client.speed, server.speed]).toEqual([MATCH_SPEED, MATCH_SPEED]);
   guest.client.setSpeed(0);
   sync();
   sync();
   expect([host.client.speed, server.speed]).toEqual([0, 0]);
   guest.client.setSpeed(2.5);
   sync();
-  expect(server.speed).toBe(1);
+  expect(server.speed).toBe(MATCH_SPEED);
   guest.client.setSpeed(Number.NaN);
   sync();
-  expect(server.speed).toBe(1);
+  expect(server.speed).toBe(MATCH_SPEED);
 });

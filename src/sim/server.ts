@@ -1,5 +1,7 @@
-import { delays, lastKnown, pack, type Outcome, type Request, type Settings, type Update, type Welcome } from "./protocol";
-import { DT, HUMAN, type Player } from "./rules";
+import {
+  delays, lastKnown, MATCH_SPEED, pack, type Outcome, type Request, type Settings, type Update, type Welcome,
+} from "./protocol";
+import { DT, type Player } from "./rules";
 import { Seat } from "./seat";
 import { Sim } from "./sim";
 import { CommandView } from "./view";
@@ -37,7 +39,7 @@ export class Session {
       if (seq !== this.ack + 1) continue;
       this.ack = seq;
       if (this.server.over) continue;
-      if (action.kind === "speed") this.server.setSpeed(action.speed, this.side);
+      if (action.kind === "speed") this.server.setSpeed(action.speed);
       else this.seat.issue(action.from, action.task);
     }
   }
@@ -88,8 +90,6 @@ export class Server {
   /** One per player. The first one hosts. */
   readonly sessions: Session[];
   speed = 0;
-  /** What the clock goes back to when the second player resumes. */
-  private resume = 0.5;
   /** Years passed since the last tick. */
   fraction = 0;
   /** Null while the match goes on. More than one winner in coop, and none if both fall at once. */
@@ -109,11 +109,10 @@ export class Server {
     return this.winners && (this.winners.includes(side) ? "won" : "lost");
   }
 
-  /** The host sets any speed. The second player pauses and resumes. */
-  setSpeed(speed: number, side: Player): void {
+  /** In a match for two, either player pauses and resumes, and the speed is fixed. */
+  setSpeed(speed: number): void {
     if (!(speed >= 0 && speed <= TOP_SPEED)) return;
-    if (speed > 0 && side === HUMAN) this.resume = speed;
-    this.speed = speed > 0 ? this.resume : 0;
+    this.speed = speed > 0 && this.settings.mode !== "solo" ? MATCH_SPEED : speed;
   }
 
   /** Lets time pass, in seconds. */

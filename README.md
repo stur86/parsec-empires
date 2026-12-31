@@ -49,7 +49,8 @@ Two players can connect directly to each other, by exchanging codes:
   its player. Each commands only their own ships.
 - A player sees the other's ships and battles with the usual delay, but not their orders. Of a rival's
   fleet, only the next stop is known.
-- Either player can pause and resume. The host sets the speed. A match ends if the connection is lost.
+- Either player can pause and resume. The speed is fixed, and opening the menu does not pause.
+  A match ends if the connection is lost.
 
 ## Code
 
