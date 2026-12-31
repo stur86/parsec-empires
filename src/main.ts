@@ -878,9 +878,7 @@ function frame(now: number): void {
       strategist(view);
     }
     if (client.outcome === "won") finish("VICTORY", COLORS.victory, ending());
-    // In the colour of whoever did it.
-    else if (client.outcome)
-      finish("DEFEAT", view.known(view.home).owner === OTHER ? COLORS.other : COLORS.swarm, ending());
+    else if (client.outcome) finish("DEFEAT", COLORS.swarm, ending());
   }
   if (now - lastRefresh > 120) {
     lastRefresh = now;
