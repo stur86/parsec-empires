@@ -13,7 +13,7 @@
 [hidden] { display: none !important; }
 body {
   margin: 0; overflow: hidden; background: var(--bg); color: var(--ink);
-  font: 12px/1.5 ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+  font: 12px/1.5 "Cascadia Mono", ui-monospace, Consolas, Menlo, monospace;
 }
 #map { position: fixed; inset: 0; width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
 #map.over { cursor: pointer; }

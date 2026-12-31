@@ -14,7 +14,8 @@ export const COLORS = {
   /** From the edge of a nebula to its middle. */
   nebula: ["#5b3fa6", "#6d52b5", "#8169c4", "#9983d2", "#b3a2e0", "#cfc4ee"],
 };
-export const FONT = 'ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace';
+/** Loaded from Google Fonts in index.html. The rest are for when that fails. */
+export const FONT = '"Cascadia Mono", ui-monospace, Consolas, Menlo, monospace';
 
 export const factionColor = (o: Owner): string =>
   o === HUMAN ? COLORS.human : o === SWARM ? COLORS.swarm : o === OTHER ? COLORS.other : COLORS.neutral;

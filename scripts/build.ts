@@ -1,4 +1,4 @@
-/** Writes a static, self-contained copy of the game to dist/. */
+/** Writes a static copy of the game to dist/. */
 import { cp, mkdir } from "node:fs/promises";
 import { bundle, root } from "./bundle";
 
