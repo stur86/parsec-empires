@@ -1,3 +1,5 @@
+import { COLORS } from "./theme";
+
 /** Block letters, drawn here so that the signs need no font. */
 const GLYPHS: Record<string, string[]> = {
   P: ["######", "##..##", "##..##", "######", "##....", "##....", "##...."],
@@ -27,6 +29,11 @@ export interface Sign {
   /** What it does besides glowing: a glint that runs over it, or a bad signal. */
   effect?: "shine" | "tear";
 }
+/** The game's logo. After changing how it looks, run `bun run logo` to make art/logo.png again. */
+export const LOGO: Sign = {
+  lines: [{ text: "PARSEC", color: COLORS.ink }, { text: "EMPIRES", color: COLORS.human }], glow: COLORS.human,
+};
+
 const ROWS = 7;
 /** All in units of a cell's width in the longest line. */
 const CELL_HEIGHT = 1.25;
@@ -123,8 +130,9 @@ void main() {
 /**
  * Draws a sign on `canvas` whenever it is on screen. Without WebGL it stays flat.
  * The function it returns switches on another one in its place.
+ * `maxRatio` limits the canvas pixels per CSS pixel.
  */
-export function startSign(canvas: HTMLCanvasElement, sign: Sign): (next: Sign) => void {
+export function startSign(canvas: HTMLCanvasElement, sign: Sign, maxRatio = 2): (next: Sign) => void {
   let switchedOn = performance.now();
   const shape = () => {
     const { width, height } = measure(sign);
@@ -169,7 +177,7 @@ export function startSign(canvas: HTMLCanvasElement, sign: Sign): (next: Sign) =
   function draw(now: number): void {
     requestAnimationFrame(draw);
     if (!canvas.clientWidth) return; // on a hidden page
-    const ratio = Math.min(2, devicePixelRatio);
+    const ratio = Math.min(maxRatio, devicePixelRatio);
     const width = Math.round(canvas.clientWidth * ratio);
     const resized = width !== drawnWidth;
     if (resized) {

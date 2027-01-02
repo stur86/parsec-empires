@@ -1,4 +1,4 @@
-# Parsec Empires
+<h1 align="center"><img src="art/logo.png" alt="Parsec Empires" width="600"></h1>
 
 A minimalist space strategy game with light-speed delay. You command from a single star:
 you see a system 6 light years away as it was 6 years ago, and orders take 6 years to reach it.
@@ -13,6 +13,7 @@ bun run dev        # http://localhost:3000, or set PORT
 bun run build      # static copy in dist/
 bun test
 bun run typecheck
+bun run logo       # makes art/logo.png again; takes a width in pixels (1200 if not given)
 ```
 
 `?seed=7&swarm=hard&map=ring` in the address picks a sector, a difficulty and a map type (`disc`, `ring`,
@@ -71,7 +72,8 @@ Two players can connect directly to each other, by exchanging codes:
 | `src/ui/lobby.ts` | The pages where players exchange codes |
 | `src/ui/`, `src/main.ts` | Map, charts, panels, sound, input |
 | `music/light-lag.json`, `music/old-light.json` | The game's and the menu's music, as Simple Studio songs |
-| `art/` | Original studio logo; `public/lightcone.svg` is the animated version |
+| `art/lightcone_games_logo.*` | Original studio logo; `public/lightcone.svg` is the animated version |
+| `art/logo.png` | The game's logo, made by `scripts/logo.ts` with the code that draws it in the game, `src/ui/logo.ts` |
 | `public/intro-1.svg` to `intro-6.svg` | Intro pictures; the text is in `src/ui/splash.ts` |
 | `public/menu.mp3` | Menu music |
 | `public/music.mp3` | Game music, padded for looping (see `src/ui/sound.ts`) |

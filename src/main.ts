@@ -11,7 +11,7 @@ import type { SimEvent, Task } from "./sim/sim";
 import { CommandView } from "./sim/view";
 import { Chart, FUTURE_YEARS } from "./ui/chart";
 import { Lobby } from "./ui/lobby";
-import { startSign } from "./ui/logo";
+import { LOGO, startSign } from "./ui/logo";
 import { MapRenderer, type Aim } from "./ui/map";
 import { splash } from "./ui/splash";
 import { bleep, blip, isMuted, setMusic, setMuted } from "./ui/sound";
@@ -902,9 +902,7 @@ $("m-linked").textContent = `Play Sector ${linkedSeed} (${difficultyName(linkedP
   `${linkedMap === "disc" && linkedSize === "standard" ? "" : `, ${mapName(linkedMap, linkedSize)}`})`;
 newGame(linkedSeed || randomSeed());
 showSound();
-startSign($("logo"), {
-  lines: [{ text: "PARSEC", color: COLORS.ink }, { text: "EMPIRES", color: COLORS.human }], glow: COLORS.human,
-});
+startSign($("logo"), LOGO);
 $("overlay").inert = true;
 showPage("menu");
 void splash($("splash")).then(() => {
